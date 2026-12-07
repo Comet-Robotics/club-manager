@@ -1,53 +1,290 @@
-{% extends "publicBase.html" %}
-{% block title %}Authorize an application | {{settings.organization_name}}{% endblock %}
+{% extends "newBase.html" %}
+{% load static static_files %}
+{% block title %}Authorize {{ application.name }} | {{settings.organization_name}}{% endblock %}
+
+{% block head %}
+<style>
+  .consent-container {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 2rem 1rem;
+    min-height: calc(100vh - 160px);
+  }
+
+  .consent-card {
+    background-color: var(--white);
+    border-radius: 0.75rem;
+    box-shadow: var(--shadow-md);
+    border: 1px solid var(--gray-200);
+    overflow: hidden;
+    max-width: 42rem;
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .consent-header {
+    background-color: var(--primary);
+    color: var(--white);
+    padding: 2rem 2rem 1.5rem;
+    text-align: center;
+  }
+
+  .consent-icon {
+    margin-bottom: 1rem;
+  }
+
+  .consent-icon i {
+    width: 3rem;
+    height: 3rem;
+    color: var(--white);
+    opacity: 0.9;
+  }
+
+  .consent-title {
+    font-size: 1.5rem;
+    font-weight: 700;
+    margin-bottom: 0.5rem;
+    line-height: 1.25;
+  }
+
+  .consent-app-name {
+    font-size: 1rem;
+    font-weight: 500;
+    opacity: 0.95;
+    margin-bottom: 0;
+  }
+
+  .consent-body {
+    padding: 2rem;
+  }
+
+  .consent-signed-in {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    margin-bottom: 1.5rem;
+    padding-bottom: 1rem;
+    border-bottom: 1px solid var(--gray-200);
+  }
+
+  .consent-signed-in i {
+    width: 1.5rem;
+    height: 1.5rem;
+    color: var(--primary);
+  }
+
+  .consent-signed-in strong {
+    color: var(--gray-900);
+  }
+
+  .consent-signed-in span {
+    color: var(--gray-500);
+    font-size: 0.875rem;
+  }
+
+  .consent-disclosures {
+    margin-bottom: 1.5rem;
+  }
+
+  .consent-disclosures p {
+    font-size: 0.875rem;
+    color: var(--gray-700);
+    margin-bottom: 1rem;
+    font-weight: 500;
+  }
+
+  .consent-disclosures ul {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+  }
+
+  .consent-disclosures li {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.75rem;
+    font-size: 0.875rem;
+    color: var(--gray-700);
+  }
+
+  .consent-disclosures li i {
+    width: 1.25rem;
+    height: 1.25rem;
+    color: var(--primary);
+    flex-shrink: 0;
+    margin-top: 0.125rem;
+  }
+
+  .consent-disclosures strong {
+    color: var(--gray-900);
+    font-weight: 600;
+  }
+
+  .consent-hint {
+    font-size: 0.8125rem;
+    color: var(--gray-500);
+    margin-bottom: 1.5rem;
+  }
+
+  .consent-actions {
+    display: flex;
+    gap: 0.75rem;
+    padding: 1.5rem 2rem;
+    background-color: var(--gray-50);
+    border-top: 1px solid var(--gray-200);
+  }
+
+  .consent-actions .button {
+    flex: 1;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    padding: 0.75rem 1rem;
+    border-radius: 0.375rem;
+    font-size: 0.875rem;
+    font-weight: 500;
+    cursor: pointer;
+    transition: all 0.15s;
+    border: none;
+    text-decoration: none;
+  }
+
+  .consent-actions .button-primary {
+    background-color: var(--primary);
+    color: var(--white);
+  }
+
+  .consent-actions .button-primary:hover {
+    background-color: var(--primary-dark);
+  }
+
+  .consent-actions .button-outline {
+    background-color: transparent;
+    border: 1px solid var(--gray-300);
+    color: var(--gray-700);
+  }
+
+  .consent-actions .button-outline:hover {
+    background-color: var(--gray-50);
+  }
+
+  .consent-error {
+    text-align: center;
+    padding: 3rem 2rem;
+  }
+
+  .consent-error i {
+    width: 3rem;
+    height: 3rem;
+    color: var(--primary);
+    margin-bottom: 1rem;
+    display: block;
+  }
+
+  .consent-error h2 {
+    color: var(--gray-900);
+    font-size: 1.5rem;
+    font-weight: 700;
+    margin-bottom: 0.5rem;
+  }
+
+  .consent-error p {
+    color: var(--gray-600);
+    font-size: 0.875rem;
+    line-height: 1.5;
+  }
+
+  @media (max-width: 640px) {
+    .consent-container {
+      padding: 1rem;
+    }
+
+    .consent-header {
+      padding: 1.5rem 1.5rem 1rem;
+    }
+
+    .consent-body {
+      padding: 1.5rem;
+    }
+
+    .consent-actions {
+      padding: 1rem 1.5rem;
+      flex-direction: column;
+    }
+  }
+</style>
+{% endblock %}
 
 {% block content %}
-<div class="min-h-screen flex items-center justify-center bg-base-200 p-4">
-  {% if application %}
-    <div class="card w-full max-w-md shadow-xl border-border">
-      <div class="card-body">
-        <div class="flex items-center gap-3 mb-4">
-          <i data-lucide="shield-check" class="w-6 h-6 text-primary"></i>
-          <h2 class="card-title font-mashine text-lg">Club Manager Auth</h2>
+<main class="main-content">
+  <div class="consent-container">
+    {% if application %}
+      <div class="consent-card">
+        <div class="consent-header">
+          <div class="consent-icon">
+            <i data-lucide="shield-check"></i>
+          </div>
+          <h1 class="consent-title">Connect to {{ application.name }}?</h1>
+          <p class="consent-app-name">Club Manager will share your account with this application.</p>
         </div>
 
-        <h1 class="text-base-content text-xl font-bold mb-2">Connect to {{ application.name }}?</h1>
+        <div class="consent-body">
+          <div class="consent-signed-in">
+            <i data-lucide="user"></i>
+            <div>
+              <strong>Signed in as {{ request.user.get_full_name|default:request.user.get_username }}</strong>
+            </div>
+          </div>
 
-        <p class="text-base-content/70 mb-4">
-          Signed in as <strong>{{ request.user.get_full_name|default:request.user.get_username }}</strong>
-        </p>
+          <div class="consent-disclosures">
+            <p>{{ application.name }} will receive:</p>
+            <ul>
+              <li>
+                <i data-lucide="id"></i>
+                <strong>Your Club Manager account ID</strong> — so the app can recognize your account.
+              </li>
+              {% for name, description in scope_disclosures %}
+                {% if name != "identity" %}
+                  <li>
+                    <i data-lucide="info"></i>
+                    <strong>{{ description.0 }}</strong> — {{ description.1 }}
+                  </li>
+                {% endif %}
+              {% endfor %}
+            </ul>
+          </div>
 
-        <p class="text-base-content/70 mb-3">{{ application.name }} will receive:</p>
-        <ul class="list-disc list-inside mb-4 text-base-content/70 space-y-2">
-          <li><strong>Your Club Manager account ID</strong> — so the app can recognize your account.</li>
-          {% for name, description in scope_disclosures %}
-            {% if name != "identity" %}
-              <li><strong>{{ description.0 }}</strong> — {{ description.1 }}</li>
-            {% endif %}
-          {% endfor %}
-        </ul>
+          <p class="consent-hint">You can cancel at any time; denying shares nothing.</p>
+        </div>
 
-        <p class="text-xs text-base-content/50 mb-6">You can cancel at any time; denying shares nothing.</p>
-
-        <form method="post" class="flex flex-col gap-3">
-          {% csrf_token %}
-          <button type="submit" name="decision" value="deny" class="btn btn-outline w-full">
-            Cancel
-          </button>
-          <button type="submit" name="decision" value="allow" class="btn btn-primary w-full">
-            Allow access
-          </button>
-        </form>
+        <div class="consent-actions">
+          <form method="post" style="margin: 0;">
+            {% csrf_token %}
+            <button type="submit" name="decision" value="deny" class="button button-outline">Cancel</button>
+          </form>
+          <form method="post" style="margin: 0;">
+            {% csrf_token %}
+            <button type="submit" name="decision" value="allow" class="button button-primary">Allow access</button>
+          </form>
+        </div>
       </div>
-    </div>
-  {% else %}
-    <div class="card w-full max-w-md shadow-xl border-border">
-      <div class="card-body text-center">
-        <i data-lucide="alert-circle" class="w-8 h-8 text-error mx-auto mb-3"></i>
-        <h2 class="card-title text-base-content text-lg">Unable to connect</h2>
-        <p class="text-base-content/70 mb-4">This application's authorization request is invalid. Return to the application and try again.</p>
+    {% else %}
+      <div class="consent-error">
+        <i data-lucide="alert-circle"></i>
+        <h2>Unable to connect</h2>
+        <p>This application's authorization request is invalid. Return to the application and try again.</p>
       </div>
-    </div>
-  {% endif %}
-</div>
+    {% endif %}
+  </div>
+</main>
+
+<script>
+  lucide.createIcons();
+</script>
 {% endblock %}
