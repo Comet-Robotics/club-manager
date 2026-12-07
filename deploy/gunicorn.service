@@ -6,7 +6,8 @@ After=network.target
 [Service]
 User=root
 WorkingDirectory=/root/clubManager
-ExecStart=/usr/local/bin/mise exec -- pipenv run gunicorn --bind unix:/run/gunicorn.sock clubManager.wsgi --access-logfile - --workers 3
+# Use the path atom, not the full request line, and omit Referer (which can contain a login continuation).
+ExecStart=/usr/local/bin/mise exec -- pipenv run gunicorn --bind unix:/run/gunicorn.sock clubManager.wsgi --access-logfile - --access-logformat '%%(h)s %%(t)s "%%(m)s %%(U)s %%(H)s" %%(s)s %%(b)s %%(L)s' --workers 3
 
 [Install]
 WantedBy=multi-user.target

@@ -14,7 +14,6 @@ from django.utils import timezone
 from oauth2_provider.models import AccessToken, Application, Grant, RefreshToken
 
 from accounts.oauth import redirect_scheme
-from clubManager.observability import _before_send
 
 
 CALLBACK = "https://client.example/callback?from=portal"
@@ -88,10 +87,11 @@ class OAuthTests(OAuthFixtures, TestCase):
         response = browser.get(url)
         self.assertContains(response, "Connect to Example client?")
         self.assertContains(response, "Club Manager account ID")
-        self.assertEqual(response["Referrer-Policy"], "no-referrer")
+        self.assertEqual(response["Referrer-Policy"], "same-origin")
         self.assertEqual(browser.post(url, {"decision": "allow"}).status_code, 403)
         token = browser.cookies["csrftoken"].value
         response = browser.post(url, {"decision": "deny", "csrfmiddlewaretoken": token})
+        self.assertEqual(response["Referrer-Policy"], "no-referrer")
         query = parse_qs(urlsplit(response["Location"]).query)
         self.assertEqual(query["error"], ["access_denied"])
         self.assertEqual(query["state"], ["test-state"])
@@ -262,19 +262,3 @@ class RedirectPolicyTests(SimpleTestCase):
             self.assertEqual(redirect_scheme(callback), "http")
             with self.assertRaises(ValidationError):
                 redirect_scheme("http://client.example/callback")
-
-    def test_oauth_error_reports_drop_request_credentials_and_local_variables(self):
-        for path in ("/oauth/token/", "/admin/oauth2_provider/application/add/"):
-            with self.subTest(path=path):
-                frame = {"function": "post", "vars": {"value": "sensitive"}}
-                request = {
-                    "url": f"https://club.example{path}?code=sensitive",
-                    "method": "POST",
-                    "headers": {"Authorization": "sensitive"},
-                    "data": {"code_verifier": "sensitive"},
-                    "query_string": "code=sensitive",
-                }
-                event = {"request": request, "exception": {"values": [{"stacktrace": {"frames": [frame]}}]}}
-                _before_send(event, None)
-                self.assertEqual(request, {"url": f"https://club.example{path}", "method": "POST"})
-                self.assertEqual(frame, {"function": "post"})

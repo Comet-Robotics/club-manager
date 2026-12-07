@@ -55,3 +55,21 @@ If `localhost` resolves only to IPv6 on your machine, bind the provider to `[::1
 4. Pick **Connect again**, then **Cancel** on the consent page. The demo should show **Connection canceled**. Since you're still signed into Club Manager, the second attempt should go straight to consent.
 
 For screenshots or recording, show the demo landing page, the consent panel, and the final connected or canceled page. Capture the page content only; leave out the URL bar, browser network tools, terminal, credentials, and credential-entry screens.
+
+### Chromium regression test
+
+With the development database configured, install [agent-browser](https://agent-browser.dev/) and run `agent-browser install` or point `AGENT_BROWSER_EXECUTABLE_PATH` at an existing Chromium or Chrome binary. Run:
+
+```sh
+RUN_OAUTH_BROWSER_TEST=1 pipenv run python manage.py test accounts.tests_oauth_browser
+```
+
+The test creates its own test database, temporary client and user, and two loopback servers. It drives unmodified Chromium through login, approval, and cancellation, then checks that the demo returns to a URL without OAuth parameters. It is opt-in because the standard Django CI job does not install a browser.
+
+## Logging boundaries
+
+The consent form uses a `same-origin` referrer policy so the browser can send a valid origin on the CSRF-protected POST. OAuth redirects and API responses use `no-referrer`. Django's login page uses `same-origin`; requests from that page can still carry its continuation URL in a same-origin Referer.
+
+Club Manager's Sentry application entry points filter login, OAuth and OAuth admin requests, including same-origin requests that refer back to those pages. Error reports keep method, URL without query and exception type, but omit request headers/body/cookies, exception text and frame locals, and breadcrumbs. Authentication logs and trace sampling are suppressed in those request scopes. If a span was already sampled, its name and attributes are reduced to a fixed label and safe operational fields.
+
+The repository's Gunicorn unit and nginx site template use path-only access logs without Referer. This does not rewrite historical logs or configure other proxies, Cloudflare, nginx error logs, Django's local development access logging, external applications, or independently installed telemetry. In particular, external apps must configure their callback access logs to omit the query before using this integration.

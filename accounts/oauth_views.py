@@ -27,7 +27,7 @@ def provider_endpoint(view):
         if not settings.FEATURE_FLAGS["OAUTH_PROVIDER"]:
             raise Http404
         response = view(request, *args, **kwargs)
-        response["Referrer-Policy"] = "no-referrer"
+        response.setdefault("Referrer-Policy", "no-referrer")
         return response
 
     return wrapped
@@ -74,7 +74,11 @@ class AuthorizeView(BaseAuthorizationView):
             return self.oauth_redirect(location, redirect_uri)
 
         application = credentials["request"].client
-        return render(request, "oauth/authorize.html", {"application": application})
+        response = render(request, "oauth/authorize.html", {"application": application})
+        # Preserve the browser's origin on the same-origin consent POST, without
+        # sending the authorization URL as a referrer to another origin.
+        response["Referrer-Policy"] = "same-origin"
+        return response
 
     def get(self, request, *args, **kwargs):
         return self.authorize(request)
