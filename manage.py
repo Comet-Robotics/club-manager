@@ -3,9 +3,16 @@
 
 import os
 import sys
+from pathlib import Path
 
-# Keep in sync with .python-version.
-REQUIRED_PYTHON = (3, 12)
+# Read the required Python version from .python-version so we don't have to
+# keep it in sync by hand.
+ROOT = Path(__file__).resolve().parent
+try:
+    REQUIRED_PYTHON = tuple(int(part) for part in (ROOT / ".python-version").read_text().strip().split("."))
+except (OSError, ValueError):
+    # .python-version missing or malformed: don't block on a version check.
+    REQUIRED_PYTHON = (0, 0, 0)
 
 
 def main():
