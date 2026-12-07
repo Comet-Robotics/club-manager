@@ -397,6 +397,35 @@ class OAuthScopeTests(OAuthFixtures, TestCase):
         )
         self.assertNotIn("memberships", body)
 
+    def test_member_scope_selection_matrix(self):
+        optional = {"officer_status", "memberships"}
+        combinations = [set(), {"officer_status"}, {"memberships"}, optional]
+        for granted in combinations:
+            token = self.token_for(self.member, scope=" ".join(["identity", *sorted(granted)]))
+            auth = self.authorization_header(token)
+            identity = Client().get(reverse("club_oauth:identity"), **auth)
+            self.assertEqual(identity.json(), {"sub": str(self.member.pk)})
+            for selected in combinations:
+                with self.subTest(granted=granted, selected=selected):
+                    params = {"scope": " ".join(sorted(selected))} if selected else {}
+                    response = Client().get(reverse("club_oauth:member"), params, **auth)
+                    expected = selected if selected else granted
+                    if selected and not selected <= granted:
+                        self.assertEqual(response.status_code, 403)
+                        self.assertEqual(response.json(), {"error": "insufficient_scope"})
+                        self.assertIn('error="insufficient_scope"', response["WWW-Authenticate"])
+                    else:
+                        self.assertEqual(response.status_code, 200)
+                        self.assertEqual(set(response.json()), {"sub"} | expected)
+
+    def test_member_scope_selection_rejects_invalid_parameters(self):
+        token = self.token_for(self.member)
+        for query in ("scope=", "scope=identity", "scope=bogus", "scope=memberships&scope=officer_status", "foo=bar"):
+            with self.subTest(query=query):
+                response = Client().get(f"{reverse('club_oauth:member')}?{query}", **self.authorization_header(token))
+                self.assertEqual(response.status_code, 400)
+                self.assertEqual(response.json(), {"error": "invalid_request"})
+
     def test_officer_status_matches_repo_role_semantics(self):
         cases = {
             self.officer: {"is_officer": True, "is_project_manager": False, "is_team_lead": False},

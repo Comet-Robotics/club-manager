@@ -22,7 +22,7 @@ All paths below are relative to the configured Club Manager origin (`PUBLIC_URL`
 2. **Callback** — verify `state` and the [RFC 9207](https://www.rfc-editor.org/rfc/rfc9207) `iss` (the configured Club Manager origin) before accepting a `code` or an `error`. Cancellation returns `error=access_denied`. An invalid client or unregistered callback stays on Club Manager. The code is single-use and expires after 60 seconds. Remove callback parameters from the browser URL after processing them.
 3. **`POST /oauth/token/`** — authenticate using HTTP Basic with the client ID and secret (form-encode each before joining with `:` and Base64 encoding). In the `application/x-www-form-urlencoded` body send `grant_type=authorization_code`, `code`, the same `redirect_uri`, and `code_verifier`. The JSON response contains `access_token`, `token_type=Bearer`, `expires_in=300`, and `scope`, the space-separated granted scopes.
 4. **`GET /oauth/identity/`** — send `Authorization: Bearer <access_token>` from the server. A successful response is `{"sub":"123"}`. Works with any granted scope. Treat `sub` as an opaque, stable string within one Club Manager issuer; use `(iss, sub)` as the local account key if you support more than one instance. Your app manages its own session.
-5. **`GET /oauth/member/`** — send `Authorization: Bearer <access_token>` from the server. Returns `{"sub":"123"}` plus, only for scopes that were granted, `officer_status` (`{"is_officer": ..., "is_project_manager": ..., "is_team_lead": ...}`) and/or `memberships` (a list of `{"type": "project"|"team", "id", "name", "role", ...}` entries). A token without a scope gets a `403 insufficient_scope` for that data; the endpoint never returns data for scopes the user did not consent to.
+5. **`GET /oauth/member/`** — send `Authorization: Bearer <access_token>` from the server. Without a query, returns `{"sub":"123"}` plus all granted optional fields: `officer_status` (`{"is_officer": ..., "is_project_manager": ..., "is_team_lead": ...}`) and/or `memberships` (a list of `{"type": "project"|"team", "id", "name", "role", ...}` entries). To require particular data, pass `scope=officer_status`, `scope=memberships`, or `scope=officer_status%20memberships`. The response contains only the selected fields plus `sub`; if any selected scope was not granted, the entire request returns `403` with `{"error":"insufficient_scope"}` and a Bearer challenge. An empty, repeated, or unknown `scope`, or an unknown query parameter, returns `400 invalid_request`. Identity-only clients can continue using `/oauth/identity/` or the unqualified member endpoint.
 
 **Scopes:**
 
@@ -67,13 +67,14 @@ For screenshots or recording, show the demo landing page, the consent panel, and
 
 ### Chromium regression test
 
-With the development database configured, install [agent-browser](https://agent-browser.dev/) and run `agent-browser install` or point `AGENT_BROWSER_EXECUTABLE_PATH` at an existing Chromium or Chrome binary. From either `DEBUG=1` or `DEBUG=0`, run:
+With the development database configured, install [agent-browser](https://agent-browser.dev/) and run `agent-browser install` or point `AGENT_BROWSER_EXECUTABLE_PATH` at an existing Chromium or Chrome binary. Set `PUBLIC_URL` explicitly: local HTTP is permitted only with `DEBUG=1`; with `DEBUG=0` the enabled provider requires an HTTPS origin. Run:
 
 ```sh
-FLAG_OAUTH_PROVIDER=true RUN_OAUTH_BROWSER_TEST=1 pipenv run python manage.py test accounts.tests_oauth_browser
+DEBUG=1 PUBLIC_URL=http://localhost:8000 FLAG_OAUTH_PROVIDER=true RUN_OAUTH_BROWSER_TEST=1 pipenv run python manage.py test accounts.tests_oauth_browser
+DEBUG=0 PUBLIC_URL=https://club.example.test FLAG_OAUTH_PROVIDER=true RUN_OAUTH_BROWSER_TEST=1 pipenv run python manage.py test accounts.tests_oauth_browser
 ```
 
-The command overrides the development feature flag for this invocation so a local HTTP `PUBLIC_URL` can load even under `DEBUG=0`. The test enables OAuth for its own loopback servers, creates a temporary client and user in Django’s test database, and runs without the Django Debug Toolbar. It drives unmodified Chromium through login, approval, and cancellation, then checks that the demo returns to a URL without OAuth parameters. It is opt-in because the standard Django CI job does not install a browser.
+The HTTPS origin in the second command is a test-only settings value, not a deployed server. The test enables OAuth for its own loopback servers, creates a temporary client and user in Django’s test database, and runs without the Django Debug Toolbar. It drives unmodified Chromium through login, approval, and cancellation, then checks that the demo returns to a URL without OAuth parameters. It is opt-in because the standard Django CI job does not install a browser.
 
 ## Logging boundaries
 

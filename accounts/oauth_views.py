@@ -167,10 +167,25 @@ class MemberView(ScopedProtectedResourceView):
             return self.unauthenticated_response(request)
         token = token_from_request(request)
         token_scopes = set(getattr(token, "scopes", []) or []) if token else set()
+        optional_scopes = {"officer_status", "memberships"}
+        if set(request.GET) - {"scope"} or len(request.GET.getlist("scope")) > 1:
+            return JsonResponse({"error": "invalid_request"}, status=400)
+        if "scope" in request.GET:
+            selected = set(request.GET["scope"].split())
+            if not selected or not selected <= optional_scopes:
+                return JsonResponse({"error": "invalid_request"}, status=400)
+            if not selected <= token_scopes:
+                response = JsonResponse({"error": "insufficient_scope"}, status=403)
+                response["WWW-Authenticate"] = (
+                    f'Bearer error="insufficient_scope", scope="identity {" ".join(sorted(selected))}"'
+                )
+                return response
+        else:
+            selected = optional_scopes & token_scopes
         payload = {"sub": str(user.pk)}
-        if "officer_status" in token_scopes:
+        if "officer_status" in selected:
             payload["officer_status"] = user_officer_status(user)
-        if "memberships" in token_scopes:
+        if "memberships" in selected:
             payload["memberships"] = user_memberships(user)
         return JsonResponse(payload)
 
