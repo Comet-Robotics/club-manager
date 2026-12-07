@@ -9,7 +9,7 @@ from unittest import skipUnless
 from unittest.mock import patch
 
 from django.contrib.auth.models import User
-from django.test import LiveServerTestCase, override_settings
+from django.test import LiveServerTestCase, modify_settings, override_settings
 from oauth2_provider.models import AccessToken, Application
 from oauth2_provider.settings import oauth2_settings
 
@@ -17,6 +17,9 @@ from examples import oauth_client
 
 
 @skipUnless(os.environ.get("RUN_OAUTH_BROWSER_TEST") == "1", "Requires agent-browser and Chromium")
+# Django may load the URLconf with DEBUG=False before this class enables it
+# for loopback callbacks. Don't let the toolbar middleware run without its URLs.
+@modify_settings(MIDDLEWARE={"remove": "debug_toolbar.middleware.DebugToolbarMiddleware"})
 @override_settings(
     DEBUG=True,
     FEATURE_FLAGS={"OAUTH_PROVIDER": True},

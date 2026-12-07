@@ -58,13 +58,13 @@ For screenshots or recording, show the demo landing page, the consent panel, and
 
 ### Chromium regression test
 
-With the development database configured, install [agent-browser](https://agent-browser.dev/) and run `agent-browser install` or point `AGENT_BROWSER_EXECUTABLE_PATH` at an existing Chromium or Chrome binary. Run:
+With the development database configured, install [agent-browser](https://agent-browser.dev/) and run `agent-browser install` or point `AGENT_BROWSER_EXECUTABLE_PATH` at an existing Chromium or Chrome binary. From either `DEBUG=1` or `DEBUG=0`, run:
 
 ```sh
-RUN_OAUTH_BROWSER_TEST=1 pipenv run python manage.py test accounts.tests_oauth_browser
+FLAG_OAUTH_PROVIDER=false RUN_OAUTH_BROWSER_TEST=1 pipenv run python manage.py test accounts.tests_oauth_browser
 ```
 
-The test creates its own test database, temporary client and user, and two loopback servers. It drives unmodified Chromium through login, approval, and cancellation, then checks that the demo returns to a URL without OAuth parameters. It is opt-in because the standard Django CI job does not install a browser.
+The command overrides the development feature flag for this invocation so a local HTTP `PUBLIC_URL` can load even under `DEBUG=0`. The test enables OAuth for its own loopback servers, creates a temporary client and user in Django’s test database, and runs without the Django Debug Toolbar. It drives unmodified Chromium through login, approval, and cancellation, then checks that the demo returns to a URL without OAuth parameters. It is opt-in because the standard Django CI job does not install a browser.
 
 ## Logging boundaries
 
