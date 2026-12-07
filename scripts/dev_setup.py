@@ -114,7 +114,7 @@ def _git_helper_has_github_creds() -> bool:
 # installed. pgserver discovers binaries by scanning site-packages for
 # `pgserver_binaries/pg*/bin`, so a symlink (junction on Windows) into mise's
 # install directory is all it takes - no patching, no vendoring.
-POSTGRES_VERSION = "14"  # match production; see README
+POSTGRES_VERSION = "19"  # match production; see README
 FORK_PGSERVER_WHEEL = (
     "https://github.com/alexandre-fundcraft/pgserver/releases/download/latest/pgserver-0.3.0-py3-none-any.whl"
 )
@@ -268,18 +268,15 @@ def ensure_pgserver() -> None:
     instead, and only when DEV_PGDATA asks for it. If that fails, say so
     plainly and point at system Postgres.
     """
-    if not _effective_dev_pgdata():
+    dev_pgdata = _effective_dev_pgdata()
+    if not dev_pgdata:
         return
 
     using_override = bool(_env("DEV_PG_BIN_DIR"))
 
-    # With an explicit DEV_PG_BIN_DIR, relink even if pgserver already looks
-    # usable - it may be pointed at the wrong PostgreSQL.
-    if _pgserver_usable() and not using_override:
-        print("==> pgserver already installed, skipping")
-        return
-
-    if not using_override:
+    # Locate (or install via mise) the PostgreSQL we run the dev database from.
+    pg_dir = _find_pg_bin_dir()
+    if pg_dir is None and not using_override:
         if shutil.which("mise") is None:
             raise SystemExit(
                 "dev_setup: 'mise' not found, so I can't install PostgreSQL. Run this "
@@ -292,11 +289,10 @@ def ensure_pgserver() -> None:
                 f"dev_setup: `mise install postgres@{POSTGRES_VERSION}` failed. No "
                 "PostgreSQL build exists for this platform via mise (e.g. Windows on "
                 "ARM). Install PostgreSQL yourself - on Windows: "
-                "`winget install PostgreSQL.PostgreSQL.14` - then set DEV_PG_BIN_DIR "
+                f"`winget install PostgreSQL.PostgreSQL.{POSTGRES_VERSION}` - then set DEV_PG_BIN_DIR "
                 "in .env to its bin directory, or comment out DEV_PGDATA and set DB_*."
             )
-
-    pg_dir = _find_pg_bin_dir()
+        pg_dir = _find_pg_bin_dir()
     if pg_dir is None:
         raise SystemExit(
             f"dev_setup: could not find a usable PostgreSQL {POSTGRES_VERSION} install "
@@ -304,6 +300,12 @@ def ensure_pgserver() -> None:
             "bin directory, or comment out DEV_PGDATA and set the DB_* variables to use "
             "a server that's already running."
         )
+
+    # With an explicit DEV_PG_BIN_DIR, relink even if pgserver already looks
+    # usable - it may be pointed at the wrong PostgreSQL.
+    if _pgserver_usable() and not using_override:
+        print("==> pgserver already installed, skipping")
+        return
 
     print("==> installing pgserver (one-time, for the local dev database)")
     install = subprocess.run([sys.executable, "-m", "pip", "install", FORK_PGSERVER_WHEEL])
