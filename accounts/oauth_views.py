@@ -26,6 +26,7 @@ from accounts.oauth import (
     user_memberships,
     user_officer_status,
 )
+from core.models import ServerSettings
 
 
 def provider_endpoint(view):
@@ -88,6 +89,7 @@ class AuthorizeView(BaseAuthorizationView):
             {
                 "application": application,
                 "scope_disclosures": scope_disclosures(credentials["request"].scopes),
+                "settings": ServerSettings.objects.first(),
             },
         )
         # Preserve the browser's origin on the same-origin consent POST, without
