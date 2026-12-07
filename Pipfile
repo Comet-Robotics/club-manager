@@ -5,7 +5,7 @@ name = "pypi"
 
 [packages]
 python-dotenv = "~=1.2.2"
-django = "~=6.1.2"
+django = "~=6.1"
 py-cord = "~=2.6.0"
 django-extensions = "~=3.2.3"
 django-rename-app = "~=0.1.7"
@@ -56,6 +56,3 @@ pylint-per-file-ignores = "*"
 mypy = "*"
 django-stubs = "*"
 types-markdown = "*"
-
-[requires]
-python_version = "3.12"
