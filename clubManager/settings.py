@@ -544,7 +544,11 @@ if FEATURE_FLAGS["OAUTH_PROVIDER"]:
         CSRF_COOKIE_SECURE = True
 
 OAUTH2_PROVIDER = {
-    "SCOPES": {"identity": "Read your Club Manager account ID"},
+    "SCOPES": {
+        "identity": "Read your Club Manager account ID",
+        "officer_status": "Read whether you are an officer, project manager, or team lead",
+        "memberships": "Read the projects and teams you belong to",
+    },
     "DEFAULT_SCOPES": [],
     "OAUTH2_SERVER_CLASS": "accounts.oauth.IdentityServer",
     "OAUTH2_VALIDATOR_CLASS": "accounts.oauth.IdentityValidator",

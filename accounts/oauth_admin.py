@@ -7,6 +7,7 @@ from django.utils.decorators import method_decorator
 from django.views.decorators.debug import sensitive_post_parameters
 from oauth2_provider.models import Application
 
+from accounts.models import OAuthClientScopeAllowance
 from accounts.oauth import redirect_scheme
 
 
@@ -43,12 +44,39 @@ class OAuthApplicationForm(forms.ModelForm):
         return cleaned
 
 
+class OAuthScopeAllowanceInline(admin.TabularInline):
+    model = OAuthClientScopeAllowance
+    fields = ("allow_officer_status", "allow_memberships")
+    verbose_name = "optional OAuth scope allowance"
+    verbose_name_plural = "optional OAuth scope allowances"
+    extra = 0
+    can_delete = False
+
+    def has_module_permission(self, request):
+        return settings.FEATURE_FLAGS["OAUTH_PROVIDER"] and request.user.is_superuser
+
+
 class OAuthApplicationAdmin(admin.ModelAdmin):
     form = OAuthApplicationForm
+    inlines = (OAuthScopeAllowanceInline,)
     fields = ("name", "redirect_uris", "client_id", "new_secret")
     readonly_fields = ("client_id",)
-    list_display = ("name", "redirect_uris", "client_id")
+    list_display = ("name", "redirect_uris", "client_id", "allows_officer_status", "allows_memberships")
     search_fields = ("name",)
+
+    def allows_officer_status(self, obj):
+        return bool(
+            getattr(obj, "oauthclientscopeallowance", None) and obj.oauthclientscopeallowance.allow_officer_status
+        )
+
+    allows_officer_status.boolean = True  # type: ignore[attr-defined]
+    allows_officer_status.short_description = "officer_status scope"  # type: ignore[attr-defined]
+
+    def allows_memberships(self, obj):
+        return bool(getattr(obj, "oauthclientscopeallowance", None) and obj.oauthclientscopeallowance.allow_memberships)
+
+    allows_memberships.boolean = True  # type: ignore[attr-defined]
+    allows_memberships.short_description = "memberships scope"  # type: ignore[attr-defined]
 
     def has_module_permission(self, request):
         return settings.FEATURE_FLAGS["OAUTH_PROVIDER"] and request.user.is_superuser

@@ -23,7 +23,16 @@
       {% if application %}
         <h1>Connect to {{ application.name }}?</h1>
         <p class="account">Signed in as {{ request.user.get_username }}</p>
-        <p>This app will receive your Club Manager account ID so it can recognize your account.</p>
+        <p>{{ application.name }} will receive:</p>
+        <ul class="scopes">
+          <li><strong>Your Club Manager account ID</strong> — so the app can recognize your account.</li>
+          {% for name, description in scope_disclosures %}
+            {% if name != "identity" %}
+              <li><strong>{{ description.0 }}</strong> — {{ description.1 }}</li>
+            {% endif %}
+          {% endfor %}
+        </ul>
+        <p>You can cancel at any time; denying shares nothing.</p>
         <form method="post">
           {% csrf_token %}
           <button type="submit" name="decision" value="deny">Cancel</button>

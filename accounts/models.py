@@ -1,5 +1,6 @@
 from django.db import IntegrityError, models, transaction
 from django.contrib.auth.models import User
+from oauth2_provider.models import Application
 import uuid
 
 from datetime import datetime, timedelta
@@ -329,3 +330,38 @@ Thanks!
             )
         except Exception as error:
             raise RegistrationEmailError from error
+
+
+class OAuthClientScopeAllowance(models.Model):
+    """
+    Per-client allowance for optional OAuth scopes beyond ``identity``.
+
+    Every client that can use Club Manager Auth needs a row here. Both
+    flags default off, so existing and newly registered clients stay
+    identity-only until a superuser explicitly allows broader scopes in
+    the Django admin.
+    """
+
+    application = models.OneToOneField(
+        Application,
+        on_delete=models.CASCADE,
+        primary_key=True,
+        verbose_name="application",
+    )
+    allow_officer_status = models.BooleanField(
+        default=False,
+        help_text="Allow this client to request the officer_status scope.",
+        verbose_name="allow officer status",
+    )
+    allow_memberships = models.BooleanField(
+        default=False,
+        help_text="Allow this client to request the memberships scope.",
+        verbose_name="allow memberships",
+    )
+
+    class Meta:
+        verbose_name = "OAuth client scope allowance"
+        verbose_name_plural = "OAuth client scope allowances"
+
+    def __str__(self):
+        return f"Scope allowances for {self.application}"

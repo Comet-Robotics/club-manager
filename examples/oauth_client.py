@@ -5,12 +5,13 @@ import hashlib
 import json
 import os
 import secrets
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from getpass import getpass
 from html import escape
 from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from time import monotonic
+from urllib.error import HTTPError
 from urllib.parse import parse_qs, quote_plus, urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
@@ -33,8 +34,10 @@ class Session:
     expires_at: float
     state: str | None
     verifier: str | None
+    scopes: list[str] = field(default_factory=list)
     outcome: str = ""
     subject: str = ""
+    member_data: dict | None = None
 
 
 def provider_json(url, *, data=None, authorization):
@@ -47,6 +50,7 @@ class DemoHandler(BaseHTTPRequestHandler):
     issuer: str
     client_id: str
     client_secret: str
+    scopes: list[str]
     sessions: dict[str, Session] = {}
 
     def log_message(self, format, *args):
@@ -80,7 +84,7 @@ class DemoHandler(BaseHTTPRequestHandler):
             "response_type": "code",
             "client_id": self.client_id,
             "redirect_uri": CALLBACK,
-            "scope": "identity",
+            "scope": " ".join(self.scopes),
             "state": state,
             "code_challenge": challenge,
             "code_challenge_method": "S256",
@@ -123,17 +127,24 @@ class DemoHandler(BaseHTTPRequestHandler):
                 }
             ).encode(),
         )
-        if token["token_type"].lower() != "bearer" or token["scope"] != "identity":
+        if token["token_type"].lower() != "bearer" or set(token["scope"].split()) != set(self.scopes):
             raise ValueError("Unexpected access token response")
         identity = provider_json(f"{self.issuer}/oauth/identity/", authorization=f"Bearer {token['access_token']}")
         if not isinstance(identity["sub"], str) or not identity["sub"]:
             raise ValueError("Missing account ID")
+        session.scopes = list(self.scopes)
         session.subject = identity["sub"]
+        try:
+            session.member_data = provider_json(
+                f"{self.issuer}/oauth/member/", authorization=f"Bearer {token['access_token']}"
+            )
+        except HTTPError:
+            session.member_data = None
         session.outcome = "connected"
 
     def home(self, session):
         title, detail = {
-            "connected": ("Club Manager account connected", "The app received a single account identifier."),
+            "connected": ("Club Manager account connected", "The app received the account data you consented to."),
             "denied": ("Connection canceled", "Club Manager did not share your account ID."),
             "failed": ("Connection failed", "The app could not complete the exchange. Try connecting again."),
             "invalid": ("Connection could not be verified", "Start a new connection from this page."),
@@ -146,6 +157,32 @@ class DemoHandler(BaseHTTPRequestHandler):
             if session and session.subject
             else ""
         )
+        membership_block = ""
+        if session and session.member_data:
+            data = session.member_data
+            parts = []
+            status = data.get("officer_status")
+            if status:
+                roles = [
+                    label
+                    for key, label in (
+                        ("is_officer", "officer"),
+                        ("is_project_manager", "project manager"),
+                        ("is_team_lead", "team lead"),
+                    )
+                    if status.get(key)
+                ]
+                parts.append("<strong>Officer status:</strong> " + (", ".join(roles) or "none"))
+            memberships = data.get("memberships")
+            if memberships:
+                items = "".join(
+                    f"<li>{escape(m['name'])} — {escape(m['role'])}"
+                    + (f" ({escape(m['project'])})" if m.get("project") else "")
+                    + "</li>"
+                    for m in memberships
+                )
+                parts.append("<strong>Memberships:</strong><ul>" + items + "</ul>")
+            membership_block = "<p>" + " ".join(parts) + "</p>"
         button = "Connect again" if session and session.outcome else "Continue with Club Manager"
         self.reply(
             html=f"""<!doctype html>
@@ -175,6 +212,7 @@ class DemoHandler(BaseHTTPRequestHandler):
   <h1>{title}</h1>
   <p>{detail}</p>
   {subject}
+  {membership_block}
   <a href="/start">{button}</a>
 </main></body>
 </html>"""
@@ -206,6 +244,9 @@ class DemoHandler(BaseHTTPRequestHandler):
 
 def main():
     DemoHandler.issuer = os.environ.get("CLUB_OAUTH_ISSUER", "http://localhost:8000").rstrip("/")
+    DemoHandler.scopes = [scope for scope in (os.environ.get("CLUB_OAUTH_SCOPES") or "identity").split() if scope]
+    if not DemoHandler.scopes:
+        raise SystemExit("Provide at least one OAuth scope via CLUB_OAUTH_SCOPES.")
     DemoHandler.client_id = os.environ.get("CLUB_OAUTH_CLIENT_ID") or input("Client ID: ").strip()
     DemoHandler.client_secret = os.environ.get("CLUB_OAUTH_CLIENT_SECRET") or getpass("Client secret: ")
     if not DemoHandler.client_id or not DemoHandler.client_secret:

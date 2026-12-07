@@ -6,9 +6,11 @@ An external server-side web application can use a Club Manager account to sign a
 
 1. Set `FLAG_OAUTH_PROVIDER=true` and `PUBLIC_URL` to the canonical HTTPS origin of your Club Manager instance. Run the normal `manage.py migrate` step. The feature defaults off. The instance must enforce HTTPS at its public ingress.
 2. In Django admin (`/admin/`), a **superuser** opens **Django OAuth Toolkit → Applications → Add**. Enter a user-facing name and the exact callback URI. Use HTTPS. For local development only, `DEBUG=1` allows HTTP callbacks on `127.0.0.1` with the port included.
-3. Generate a secret with `python -c 'import secrets; print(secrets.token_urlsafe(32))'`. Save it in the external application's server-side secret store and enter it in admin. Club Manager hashes it, so it cannot be retrieved later. Save the application and copy its generated client ID.
+3. Generate a secret with `python -c 'import secrets; print(secrets.token_urlsafe(32))'`. Save it in the external application's server-side secret store and enter it in admin. Club Manager hashes it, so it cannot be retrieved later. On the same form, under **Optional OAuth scope allowances**, tick the scopes the app needs: **officer status** (officer/project manager/team lead) and/or **memberships** (projects and teams). Leave both unticked for identity-only clients. Save the application and copy its generated client ID.
 
 To rotate the secret, enter a new one on the application and update the external app. The old secret immediately stops working for code exchanges; already-issued access tokens expire after five minutes. To revoke the client and delete its codes and access tokens, delete the application in admin. Ordinary Django staff do not have access to this registration screen.
+
+Existing applications keep working unchanged: without an allowance row they stay identity-only by default. A client can only receive scopes the user consented to *and* the admin allowed; requesting a disallowed scope fails at the consent step with `invalid_scope`.
 
 The client type, consent behavior, and permissions are fixed by Club Manager. This integration supports confidential web clients only.
 
@@ -16,12 +18,19 @@ The client type, consent behavior, and permissions are fixed by Club Manager. Th
 
 All paths below are relative to the configured Club Manager origin (`PUBLIC_URL`, with no trailing slash).
 
-1. **`GET /oauth/authorize/`** — send the browser here with `response_type=code`, `client_id`, the exact `redirect_uri`, `scope=identity`, a random browser-session-bound `state`, and `code_challenge` / `code_challenge_method=S256` per [RFC 7636](https://www.rfc-editor.org/rfc/rfc7636). Store the verifier on your server. Use a fresh verifier and state for each attempt. Club Manager uses its existing login page if there is no session, then asks the user to allow or cancel.
+1. **`GET /oauth/authorize/`** — send the browser here with `response_type=code`, `client_id`, the exact `redirect_uri`, `scope`, a random browser-session-bound `state`, and `code_challenge` / `code_challenge_method=S256` per [RFC 7636](https://www.rfc-editor.org/rfc/rfc7636). `scope` is `identity` alone, or `identity` plus any of `officer_status` and `memberships` that the admin allowed for this client. Store the verifier on your server. Use a fresh verifier and state for each attempt. Club Manager uses its existing login page if there is no session, then asks the user to allow or cancel, listing each requested scope with what it discloses.
 2. **Callback** — verify `state` and the [RFC 9207](https://www.rfc-editor.org/rfc/rfc9207) `iss` (the configured Club Manager origin) before accepting a `code` or an `error`. Cancellation returns `error=access_denied`. An invalid client or unregistered callback stays on Club Manager. The code is single-use and expires after 60 seconds. Remove callback parameters from the browser URL after processing them.
-3. **`POST /oauth/token/`** — authenticate using HTTP Basic with the client ID and secret (form-encode each before joining with `:` and Base64 encoding). In the `application/x-www-form-urlencoded` body send `grant_type=authorization_code`, `code`, the same `redirect_uri`, and `code_verifier`. The JSON response contains `access_token`, `token_type=Bearer`, `expires_in=300`, and `scope=identity`.
-4. **`GET /oauth/identity/`** — send `Authorization: Bearer <access_token>` from the server. A successful response is `{"sub":"123"}`. Treat `sub` as an opaque, stable string within one Club Manager issuer; use `(iss, sub)` as the local account key if you support more than one instance. Your app manages its own session. The token does not grant access to any other Club Manager resource.
+3. **`POST /oauth/token/`** — authenticate using HTTP Basic with the client ID and secret (form-encode each before joining with `:` and Base64 encoding). In the `application/x-www-form-urlencoded` body send `grant_type=authorization_code`, `code`, the same `redirect_uri`, and `code_verifier`. The JSON response contains `access_token`, `token_type=Bearer`, `expires_in=300`, and `scope`, the space-separated granted scopes.
+4. **`GET /oauth/identity/`** — send `Authorization: Bearer <access_token>` from the server. A successful response is `{"sub":"123"}`. Works with any granted scope. Treat `sub` as an opaque, stable string within one Club Manager issuer; use `(iss, sub)` as the local account key if you support more than one instance. Your app manages its own session.
+5. **`GET /oauth/member/`** — send `Authorization: Bearer <access_token>` from the server. Returns `{"sub":"123"}` plus, only for scopes that were granted, `officer_status` (`{"is_officer": ..., "is_project_manager": ..., "is_team_lead": ...}`) and/or `memberships` (a list of `{"type": "project"|"team", "id", "name", "role", ...}` entries). A token without a scope gets a `403 insufficient_scope` for that data; the endpoint never returns data for scopes the user did not consent to.
 
-The `identity` scope discloses the account ID only. This is OAuth 2.0 with a Club Manager resource endpoint, with no OIDC ID token, discovery, email, username, roles, or membership claims. There are no refresh tokens or self-service client registration. Keep client secrets, verifiers and access tokens server-side; avoid logging callback queries, authorization headers, and token request bodies.
+**Scopes:**
+
+- `identity` — your Club Manager account ID. Required for every client.
+- `officer_status` — whether you are an officer (superuser in repo semantics), a project manager of any project, or a team lead of any team. Admin allowance required.
+- `memberships` — the projects and teams you belong to, with your role in each. Admin allowance required.
+
+This is OAuth 2.0 with Club Manager resource endpoints, with no OIDC ID token, discovery, email, username, roles, or membership claims beyond the scopes above. There are no refresh tokens or self-service client registration. Keep client secrets, verifiers and access tokens server-side; avoid logging callback queries, authorization headers, and token request bodies.
 
 Club Manager uses [Django OAuth Toolkit](https://django-oauth-toolkit.readthedocs.io/en/latest/) for OAuth protocol handling and persistence. To clean up expired token and grant records, run `manage.py cleartokens` as part of database maintenance.
 
@@ -50,8 +59,8 @@ pipenv run python manage.py runserver 127.0.0.1:8000
 If `localhost` resolves only to IPv6 on your machine, bind the provider to `[::1]:8000` and keep using `http://localhost:8000` in the browser.
 
 1. As the local superuser, register `External OAuth Demo` using the steps above. Enter exactly `http://127.0.0.1:8001/callback` as the redirect URI.
-2. In a second terminal run `pipenv run python examples/oauth_client.py`. Enter the client ID and secret at the private prompts. This example uses Python's standard library, runs in a separate process, and stores its demo sessions only in memory.
-3. In a separate browser profile or private window, open `http://127.0.0.1:8001/` and select **Continue with Club Manager**. Use the `oauth-reviewer` member account at Club Manager, then pick **Allow access**. The demo page should show **Club Manager account connected** and the synthetic account ID.
+2. In a second terminal run `CLUB_OAUTH_SCOPES="identity officer_status memberships" pipenv run python examples/oauth_client.py`. Enter the client ID and secret at the private prompts. This example uses Python's standard library, runs in a separate process, and stores its demo sessions only in memory.
+3. In a separate browser profile or private window, open `http://127.0.0.1:8001/` and select **Continue with Club Manager**. Use the `oauth-reviewer` member account at Club Manager, then pick **Allow access**. The consent page lists the requested scopes before you approve. The demo page should show **Club Manager account connected**, the synthetic account ID, and (for an officer/PM/lead test account) the officer status and memberships Club Manager consented to share.
 4. Pick **Connect again**, then **Cancel** on the consent page. The demo should show **Connection canceled**. Since you're still signed into Club Manager, the second attempt should go straight to consent.
 
 For screenshots or recording, show the demo landing page, the consent panel, and the final connected or canceled page. Capture the page content only; leave out the URL bar, browser network tools, terminal, credentials, and credential-entry screens.
@@ -61,7 +70,7 @@ For screenshots or recording, show the demo landing page, the consent panel, and
 With the development database configured, install [agent-browser](https://agent-browser.dev/) and run `agent-browser install` or point `AGENT_BROWSER_EXECUTABLE_PATH` at an existing Chromium or Chrome binary. From either `DEBUG=1` or `DEBUG=0`, run:
 
 ```sh
-FLAG_OAUTH_PROVIDER=false RUN_OAUTH_BROWSER_TEST=1 pipenv run python manage.py test accounts.tests_oauth_browser
+FLAG_OAUTH_PROVIDER=true RUN_OAUTH_BROWSER_TEST=1 pipenv run python manage.py test accounts.tests_oauth_browser
 ```
 
 The command overrides the development feature flag for this invocation so a local HTTP `PUBLIC_URL` can load even under `DEBUG=0`. The test enables OAuth for its own loopback servers, creates a temporary client and user in Django’s test database, and runs without the Django Debug Toolbar. It drives unmodified Chromium through login, approval, and cancellation, then checks that the demo returns to a URL without OAuth parameters. It is opt-in because the standard Django CI job does not install a browser.

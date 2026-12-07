@@ -17,7 +17,14 @@ from oauth2_provider.views.base import BaseAuthorizationView
 from oauthlib.common import add_params_to_uri
 from oauthlib.oauth2 import AccessDeniedError
 
-from accounts.oauth import PKCE_VERIFIER, redirect_scheme
+from accounts.oauth import (
+    PKCE_VERIFIER,
+    redirect_scheme,
+    scope_disclosures,
+    token_from_request,
+    user_memberships,
+    user_officer_status,
+)
 
 
 def provider_endpoint(view):
@@ -74,7 +81,14 @@ class AuthorizeView(BaseAuthorizationView):
             return self.oauth_redirect(location, redirect_uri)
 
         application = credentials["request"].client
-        response = render(request, "oauth/authorize.html", {"application": application})
+        response = render(
+            request,
+            "oauth/authorize.html",
+            {
+                "application": application,
+                "scope_disclosures": scope_disclosures(credentials["request"].scopes),
+            },
+        )
         # Preserve the browser's origin on the same-origin consent POST, without
         # sending the authorization URL as a referrer to another origin.
         response["Referrer-Policy"] = "same-origin"
@@ -124,6 +138,41 @@ class IdentityView(ScopedProtectedResourceView):
         if user is None or not user.is_active:
             return self.unauthenticated_response(request)
         return JsonResponse({"sub": str(user.pk)})
+
+    def unauthenticated_response(self, request, oauthlib_request=None):
+        details = getattr(oauthlib_request, "oauth2_error", None) or {}
+        scope_error = details.get("error") == "insufficient_scope"
+        response = JsonResponse(
+            {"error": "insufficient_scope" if scope_error else "invalid_token"}, status=403 if scope_error else 401
+        )
+        response["WWW-Authenticate"] = (
+            'Bearer error="insufficient_scope", scope="identity"'
+            if scope_error
+            else 'Bearer error="invalid_token"'
+            if request.headers.get("Authorization")
+            else "Bearer"
+        )
+        return response
+
+
+class MemberView(ScopedProtectedResourceView):
+    """Self-only read of the consenting member, scoped by the granted scopes."""
+
+    http_method_names = ["get"]
+    required_scopes = ["identity"]
+
+    def get(self, request, *args, **kwargs):
+        user = request.resource_owner
+        if user is None or not user.is_active:
+            return self.unauthenticated_response(request)
+        token = token_from_request(request)
+        token_scopes = set(getattr(token, "scopes", []) or []) if token else set()
+        payload = {"sub": str(user.pk)}
+        if "officer_status" in token_scopes:
+            payload["officer_status"] = user_officer_status(user)
+        if "memberships" in token_scopes:
+            payload["memberships"] = user_memberships(user)
+        return JsonResponse(payload)
 
     def unauthenticated_response(self, request, oauthlib_request=None):
         details = getattr(oauthlib_request, "oauth2_error", None) or {}

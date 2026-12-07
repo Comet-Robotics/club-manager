@@ -13,7 +13,9 @@ from django.urls import reverse
 from django.utils import timezone
 from oauth2_provider.models import AccessToken, Application, Grant, RefreshToken
 
+from accounts.models import OAuthClientScopeAllowance
 from accounts.oauth import redirect_scheme
+from projects.models import Project, Team
 
 
 CALLBACK = "https://client.example/callback?from=portal"
@@ -46,8 +48,8 @@ class OAuthFixtures(SimpleTestCase):
         } | changes
         return f"{reverse('club_oauth:authorize')}?{urlencode(params)}"
 
-    def issue_code(self):
-        response = self.client.post(self.authorization_url(), {"decision": "allow"})
+    def issue_code(self, scope="identity"):
+        response = self.client.post(self.authorization_url(scope=scope), {"decision": "allow"})
         self.assertEqual(response.status_code, 302)
         return parse_qs(urlsplit(response["Location"]).query)["code"][0]
 
@@ -208,6 +210,14 @@ class OAuthTests(OAuthFixtures, TestCase):
         self.client.force_login(operator)
         self.assertEqual(self.client.get(url).status_code, 200)
         params = {"name": "New integration", "new_secret": CLIENT_SECRET}
+        # The optional-scope inline needs its management form on POST. Prefix
+        # matches admin's inline class name: OAuthClientScopeAllowance.
+        formset_fields = {
+            "oauthclientscopeallowance-TOTAL_FORMS": "0",
+            "oauthclientscopeallowance-INITIAL_FORMS": "0",
+            "oauthclientscopeallowance-MIN_NUM_FORMS": "0",
+            "oauthclientscopeallowance-MAX_NUM_FORMS": "1000",
+        }
         for uri in (
             "http://client.example/callback",
             "https://*.example.com/callback",
@@ -215,12 +225,16 @@ class OAuthTests(OAuthFixtures, TestCase):
             CALLBACK + "&state=reserved",
         ):
             with self.subTest(uri=uri):
-                self.assertEqual(self.client.post(url, params | {"redirect_uris": uri}).status_code, 200)
+                self.assertEqual(
+                    self.client.post(url, params | {"redirect_uris": uri} | formset_fields).status_code, 200
+                )
                 self.assertFalse(Application.objects.filter(name=params["name"]).exists())
-        response = self.client.post(url, params | {"redirect_uris": CALLBACK})
+        response = self.client.post(url, params | {"redirect_uris": CALLBACK} | formset_fields)
         self.assertEqual(response.status_code, 302)
         app = Application.objects.get(name=params["name"])
         self.assertTrue(check_password(CLIENT_SECRET, app.client_secret))
+        # A new client starts identity-only: no allowance row until a superuser ticks scopes.
+        self.assertFalse(OAuthClientScopeAllowance.objects.filter(application=app).exists())
         self.assertEqual(app.client_type, Application.CLIENT_CONFIDENTIAL)
         self.assertEqual(app.authorization_grant_type, Application.GRANT_AUTHORIZATION_CODE)
         self.assertFalse(app.skip_authorization)
@@ -262,3 +276,179 @@ class RedirectPolicyTests(SimpleTestCase):
             self.assertEqual(redirect_scheme(callback), "http")
             with self.assertRaises(ValidationError):
                 redirect_scheme("http://client.example/callback")
+
+
+@override_settings(FEATURE_FLAGS={"OAUTH_PROVIDER": True})
+class OAuthScopeTests(OAuthFixtures, TestCase):
+    """Optional scopes are gated per client and per consent, identity stays the base."""
+
+    def setUp(self):
+        self.seed()
+        self.officer = User.objects.create_superuser(
+            "officer", email="officer@example.org", password="test-only-password"
+        )
+        self.pm = User.objects.create_user("pm", email="pm@example.org", password="test-only-password")
+        self.lead = User.objects.create_user("lead", email="lead@example.org", password="test-only-password")
+        self.project = Project.objects.create(name="Test Project")
+        self.project.managers.add(self.pm)
+        self.team = Team.objects.create(name="Test Team", project=self.project)
+        self.team.leads.add(self.lead)
+        self.team.members.add(self.member)
+        OAuthClientScopeAllowance.objects.create(
+            application=self.application,
+            allow_officer_status=True,
+            allow_memberships=True,
+        )
+
+    def authorization_header(self, token):
+        return {"HTTP_AUTHORIZATION": f"Bearer {token['access_token']}"}
+
+    def token_for(self, user, scope="identity officer_status"):
+        self.client.force_login(user)
+        code = self.issue_code(scope=scope)
+        return self.exchange(code).json()
+
+    def test_disallowed_scopes_fail_before_consent(self):
+        # No allowance row: identity-only client must not be offered officer_status.
+        OAuthClientScopeAllowance.objects.filter(application=self.application).delete()
+        response = self.client.get(self.authorization_url(scope="identity officer_status"))
+        self.assertEqual(response.status_code, 302)
+        query = parse_qs(urlsplit(response["Location"]).query)
+        self.assertEqual(query["error"], ["invalid_scope"])
+        self.assertEqual(query["state"], ["test-state"])
+        self.assertFalse(Grant.objects.exists())
+        self.assertFalse(AccessToken.objects.exists())
+        # identity alone still works
+        code = self.issue_code(scope="identity")
+        self.assertEqual(self.exchange(code).json()["scope"], "identity")
+
+    def test_scope_allowance_row_gates_which_optional_scopes_can_be_requested(self):
+        # Allow officer_status only: memberships must fail even though the
+        # user would otherwise consent.
+        allowance = OAuthClientScopeAllowance.objects.get(application=self.application)
+        allowance.allow_memberships = False
+        allowance.save(update_fields=["allow_memberships"])
+        response = self.client.get(self.authorization_url(scope="identity officer_status memberships"))
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(parse_qs(urlsplit(response["Location"]).query)["error"], ["invalid_scope"])
+        self.assertFalse(Grant.objects.exists())
+        # identity officer_status still works
+        code = self.issue_code(scope="identity officer_status")
+        self.assertEqual(set(self.exchange(code).json()["scope"].split()), {"identity", "officer_status"})
+
+    def test_unknown_scope_is_rejected(self):
+        response = self.client.get(self.authorization_url(scope="identity bogus"))
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(parse_qs(urlsplit(response["Location"]).query)["error"], ["invalid_scope"])
+
+    def test_identity_only_stays_identity_only_without_allowance_row(self):
+        OAuthClientScopeAllowance.objects.filter(application=self.application).delete()
+        response = self.client.get(self.authorization_url(scope="identity officer_status"))
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(parse_qs(urlsplit(response["Location"]).query)["error"], ["invalid_scope"])
+        # identity alone still works
+        code = self.issue_code(scope="identity")
+        self.assertEqual(self.exchange(code).json()["scope"], "identity")
+
+    def test_consent_lists_each_requested_scope(self):
+        response = self.client.get(self.authorization_url(scope="identity officer_status memberships"))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Whether you are an officer, project manager, or team lead in Club Manager")
+        self.assertContains(response, "The projects and teams you belong to in Club Manager")
+
+    def test_granted_scopes_are_returned_and_gate_member_data(self):
+        code = self.issue_code(scope="identity officer_status memberships")
+        response = self.exchange(code)
+        self.assertEqual(response.status_code, 200)
+        token = response.json()
+        self.assertEqual(set(token["scope"].split()), {"identity", "officer_status", "memberships"})
+
+        auth = self.authorization_header(token)
+        identity = Client().get(reverse("club_oauth:identity"), **auth)
+        self.assertEqual(identity.json(), {"sub": str(self.member.pk)})
+
+        member = Client().get(reverse("club_oauth:member"), **auth)
+        self.assertEqual(member.status_code, 200)
+        body = member.json()
+        self.assertEqual(body["sub"], str(self.member.pk))
+        self.assertEqual(
+            body["officer_status"],
+            {"is_officer": False, "is_project_manager": False, "is_team_lead": False},
+        )
+        self.assertEqual(
+            body["memberships"],
+            [{"type": "team", "id": self.team.pk, "name": "Test Team", "role": "member", "project": "Test Project"}],
+        )
+
+    def test_member_endpoint_omits_unconsented_fields(self):
+        # identity-only consent: member endpoint returns only sub
+        code = self.issue_code(scope="identity")
+        token = self.exchange(code).json()
+        body = Client().get(reverse("club_oauth:member"), **self.authorization_header(token)).json()
+        self.assertEqual(body, {"sub": str(self.member.pk)})
+
+        # officer_status consent: only officer_status is added
+        self.client.force_login(self.pm)
+        code = self.issue_code(scope="identity officer_status")
+        token = self.exchange(code).json()
+        body = Client().get(reverse("club_oauth:member"), **self.authorization_header(token)).json()
+        self.assertEqual(
+            body["officer_status"], {"is_officer": False, "is_project_manager": True, "is_team_lead": False}
+        )
+        self.assertNotIn("memberships", body)
+
+    def test_officer_status_matches_repo_role_semantics(self):
+        cases = {
+            self.officer: {"is_officer": True, "is_project_manager": False, "is_team_lead": False},
+            self.pm: {"is_officer": False, "is_project_manager": True, "is_team_lead": False},
+            self.lead: {"is_officer": False, "is_project_manager": False, "is_team_lead": True},
+            self.member: {"is_officer": False, "is_project_manager": False, "is_team_lead": False},
+        }
+        for user, expected in cases.items():
+            with self.subTest(user=user.username):
+                self.client.force_login(user)
+                code = self.issue_code(scope="identity officer_status")
+                token = self.exchange(code).json()
+                body = Client().get(reverse("club_oauth:member"), **self.authorization_header(token)).json()
+                self.assertEqual(body["officer_status"], expected)
+
+    def test_member_endpoint_reflects_live_assignments_without_flattening(self):
+        code = self.issue_code(scope="identity officer_status memberships")
+        token = self.exchange(code).json()
+        auth = self.authorization_header(token)
+
+        body = Client().get(reverse("club_oauth:member"), **auth).json()
+        self.assertEqual(
+            body["memberships"],
+            [{"type": "team", "id": self.team.pk, "name": "Test Team", "role": "member", "project": "Test Project"}],
+        )
+
+        # Assignments changed after the token was issued: the lookup is live,
+        # and roles stay per-project/per-team rather than global.
+        self.team.leads.add(self.member)
+        new_project = Project.objects.create(name="New Project")
+        new_project.managers.add(self.member)
+
+        body = Client().get(reverse("club_oauth:member"), **auth).json()
+        roles = {(m["type"], m["id"], m["role"]) for m in body["memberships"]}
+        self.assertIn(("team", self.team.pk, "lead"), roles)
+        self.assertIn(("project", new_project.pk, "manager"), roles)
+        self.assertEqual(
+            body["officer_status"],
+            {"is_officer": False, "is_project_manager": True, "is_team_lead": True},
+        )
+
+    def test_denied_consent_issues_no_token_for_optional_scopes(self):
+        response = self.client.post(
+            self.authorization_url(scope="identity officer_status memberships"), {"decision": "deny"}
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(parse_qs(urlsplit(response["Location"]).query)["error"], ["access_denied"])
+        self.assertFalse(Grant.objects.exists())
+        self.assertFalse(AccessToken.objects.exists())
+
+    def test_member_endpoint_requires_a_valid_token(self):
+        response = Client().get(reverse("club_oauth:member"))
+        self.assertEqual(response.status_code, 401)
+        response = Client().get(reverse("club_oauth:member"), HTTP_AUTHORIZATION="Bearer not-a-real-token")
+        self.assertEqual(response.status_code, 401)
