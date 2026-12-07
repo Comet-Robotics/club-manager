@@ -19,6 +19,7 @@ from oauthlib.oauth2 import AccessDeniedError
 
 from accounts.oauth import (
     PKCE_VERIFIER,
+    allowed_scopes_for,
     redirect_scheme,
     scope_disclosures,
     token_from_request,
@@ -167,6 +168,9 @@ class MemberView(ScopedProtectedResourceView):
             return self.unauthenticated_response(request)
         token = token_from_request(request)
         token_scopes = set(getattr(token, "scopes", []) or []) if token else set()
+        effective_scopes = (
+            token_scopes & allowed_scopes_for(token.application) if token and token.application else set()
+        )
         optional_scopes = {"officer_status", "memberships"}
         if set(request.GET) - {"scope"} or len(request.GET.getlist("scope")) > 1:
             return JsonResponse({"error": "invalid_request"}, status=400)
@@ -174,14 +178,14 @@ class MemberView(ScopedProtectedResourceView):
             selected = set(request.GET["scope"].split())
             if not selected or not selected <= optional_scopes:
                 return JsonResponse({"error": "invalid_request"}, status=400)
-            if not selected <= token_scopes:
+            if not selected <= effective_scopes:
                 response = JsonResponse({"error": "insufficient_scope"}, status=403)
                 response["WWW-Authenticate"] = (
                     f'Bearer error="insufficient_scope", scope="identity {" ".join(sorted(selected))}"'
                 )
                 return response
         else:
-            selected = optional_scopes & token_scopes
+            selected = optional_scopes & effective_scopes
         payload = {"sub": str(user.pk)}
         if "officer_status" in selected:
             payload["officer_status"] = user_officer_status(user)

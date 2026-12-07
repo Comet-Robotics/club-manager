@@ -110,7 +110,7 @@ def user_officer_status(user):
 
 
 def user_memberships(user):
-    """Repo semantics: membership lives on teams, projects through team management."""
+    """Project manager and direct team member/lead assignments, without inference."""
     from projects.models import Project, Team
 
     result = []
@@ -128,7 +128,16 @@ def user_memberships(user):
             continue
         seen.add(key)
         role = "lead" if team.leads.filter(pk=user.pk).exists() else "member"
-        result.append({"type": "team", "id": team.pk, "name": team.name, "role": role, "project": team.project.name})
+        result.append(
+            {
+                "type": "team",
+                "id": team.pk,
+                "name": team.name,
+                "role": role,
+                "project": team.project.name,
+                "project_id": team.project_id,
+            }
+        )
     return result
 
 

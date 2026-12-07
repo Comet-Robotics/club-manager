@@ -38,6 +38,7 @@ class Session:
     outcome: str = ""
     subject: str = ""
     member_data: dict | None = None
+    unavailable_scopes: list[str] = field(default_factory=list)
 
 
 def provider_json(url, *, data=None, authorization):
@@ -134,12 +135,18 @@ class DemoHandler(BaseHTTPRequestHandler):
             raise ValueError("Missing account ID")
         session.scopes = list(self.scopes)
         session.subject = identity["sub"]
-        try:
-            session.member_data = provider_json(
-                f"{self.issuer}/oauth/member/", authorization=f"Bearer {token['access_token']}"
-            )
-        except HTTPError:
-            session.member_data = None
+        session.member_data = {}
+        for scope in (scope for scope in self.scopes if scope in {"officer_status", "memberships"}):
+            try:
+                data = provider_json(
+                    f"{self.issuer}/oauth/member/?{urlencode({'scope': scope})}",
+                    authorization=f"Bearer {token['access_token']}",
+                )
+                session.member_data[scope] = data[scope]
+            except HTTPError as exc:
+                if exc.code != 403:
+                    raise
+                session.unavailable_scopes.append(scope)
         session.outcome = "connected"
 
     def home(self, session):
@@ -177,12 +184,18 @@ class DemoHandler(BaseHTTPRequestHandler):
             if memberships:
                 items = "".join(
                     f"<li>{escape(m['name'])} — {escape(m['role'])}"
-                    + (f" ({escape(m['project'])})" if m.get("project") else "")
+                    + (
+                        f" ({escape(m['project'])}, project ID {escape(str(m['project_id']))})"
+                        if m.get("project")
+                        else ""
+                    )
                     + "</li>"
                     for m in memberships
                 )
                 parts.append("<strong>Memberships:</strong><ul>" + items + "</ul>")
             membership_block = "<p>" + " ".join(parts) + "</p>"
+        if session and session.unavailable_scopes:
+            membership_block += "<p>Unavailable scopes: " + escape(", ".join(session.unavailable_scopes)) + "</p>"
         button = "Connect again" if session and session.outcome else "Continue with Club Manager"
         self.reply(
             html=f"""<!doctype html>

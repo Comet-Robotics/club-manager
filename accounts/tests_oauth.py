@@ -377,7 +377,16 @@ class OAuthScopeTests(OAuthFixtures, TestCase):
         )
         self.assertEqual(
             body["memberships"],
-            [{"type": "team", "id": self.team.pk, "name": "Test Team", "role": "member", "project": "Test Project"}],
+            [
+                {
+                    "type": "team",
+                    "id": self.team.pk,
+                    "name": "Test Team",
+                    "role": "member",
+                    "project": "Test Project",
+                    "project_id": self.project.pk,
+                }
+            ],
         )
 
     def test_member_endpoint_omits_unconsented_fields(self):
@@ -426,6 +435,102 @@ class OAuthScopeTests(OAuthFixtures, TestCase):
                 self.assertEqual(response.status_code, 400)
                 self.assertEqual(response.json(), {"error": "invalid_request"})
 
+    def test_current_allowances_apply_to_existing_tokens_and_do_not_create_consent(self):
+        both = self.token_for(self.member, "identity officer_status memberships")
+        officer_only = self.token_for(self.member, "identity officer_status")
+        identity_only = self.token_for(self.member, "identity")
+        allowance = OAuthClientScopeAllowance.objects.get(application=self.application)
+        url = reverse("club_oauth:member")
+
+        def check(token, expected):
+            auth = self.authorization_header(token)
+            self.assertEqual(Client().get(reverse("club_oauth:identity"), **auth).status_code, 200)
+            default = Client().get(url, **auth)
+            self.assertEqual(default.status_code, 200)
+            self.assertEqual(set(default.json()), {"sub"} | expected)
+            for requested in ({"officer_status"}, {"memberships"}, {"officer_status", "memberships"}):
+                response = Client().get(url, {"scope": " ".join(sorted(requested))}, **auth)
+                if requested <= expected:
+                    self.assertEqual(response.status_code, 200)
+                    self.assertEqual(set(response.json()), {"sub"} | requested)
+                else:
+                    self.assertEqual(response.status_code, 403)
+                    self.assertEqual(response.json(), {"error": "insufficient_scope"})
+                    self.assertIn('error="insufficient_scope"', response["WWW-Authenticate"])
+
+        check(both, {"officer_status", "memberships"})
+        allowance.allow_officer_status = False
+        allowance.save()
+        check(both, {"memberships"})
+        check(officer_only, set())
+        allowance.allow_memberships = False
+        allowance.save()
+        check(both, set())
+        allowance.allow_officer_status = True
+        allowance.allow_memberships = True
+        allowance.save()
+        check(both, {"officer_status", "memberships"})
+        check(officer_only, {"officer_status"})
+        check(identity_only, set())
+        allowance.delete()
+        check(both, set())
+
+    def test_team_parent_and_only_direct_assignments_are_returned(self):
+        other = Project.objects.create(name="Other Project")
+        other_team = Team.objects.create(name="Other Team", project=other)
+        other_team.leads.add(self.member)
+        other_team.members.add(self.member)
+        self.project.managers.add(self.member)
+        managed_team = Team.objects.create(name="Managed Project Team", project=self.project)
+        token = self.token_for(self.member, "identity memberships")
+        result = (
+            Client()
+            .get(reverse("club_oauth:member"), {"scope": "memberships"}, **self.authorization_header(token))
+            .json()["memberships"]
+        )
+        by_key = {(item["type"], item["id"]): item for item in result}
+        self.assertEqual(by_key[("project", self.project.pk)]["role"], "manager")
+        self.assertNotIn(("project", other.pk), by_key)
+        self.assertNotIn(("team", managed_team.pk), by_key)
+        self.assertEqual(by_key[("team", self.team.pk)]["project_id"], self.project.pk)
+        self.assertEqual(by_key[("team", other_team.pk)]["project_id"], other.pk)
+        self.assertEqual(by_key[("team", other_team.pk)]["role"], "lead")
+        other.name = "Renamed"
+        other.save()
+        refreshed = (
+            Client()
+            .get(reverse("club_oauth:member"), {"scope": "memberships"}, **self.authorization_header(token))
+            .json()["memberships"]
+        )
+        team = next(item for item in refreshed if item["type"] == "team" and item["id"] == other_team.pk)
+        self.assertEqual((team["project_id"], team["project"]), (other.pk, "Renamed"))
+
+    def test_allowance_is_isolated_by_client(self):
+        token = self.token_for(self.member, "identity memberships")
+        other = Application.objects.create(
+            name="Other client",
+            client_type=Application.CLIENT_CONFIDENTIAL,
+            authorization_grant_type=Application.GRANT_AUTHORIZATION_CODE,
+            redirect_uris=CALLBACK,
+        )
+        OAuthClientScopeAllowance.objects.create(application=other, allow_memberships=True)
+        AccessToken.objects.create(
+            user=self.member,
+            application=other,
+            token="other-client-token",
+            expires=timezone.now() + timedelta(minutes=5),
+            scope="identity memberships",
+        )
+        OAuthClientScopeAllowance.objects.filter(application=self.application).update(allow_memberships=False)
+        url = reverse("club_oauth:member")
+        self.assertEqual(
+            Client().get(url, {"scope": "memberships"}, **self.authorization_header(token)).status_code, 403
+        )
+        self.assertEqual(
+            Client().get(url, {"scope": "memberships"}, HTTP_AUTHORIZATION="Bearer other-client-token").status_code,
+            200,
+        )
+
     def test_officer_status_matches_repo_role_semantics(self):
         cases = {
             self.officer: {"is_officer": True, "is_project_manager": False, "is_team_lead": False},
@@ -449,7 +554,16 @@ class OAuthScopeTests(OAuthFixtures, TestCase):
         body = Client().get(reverse("club_oauth:member"), **auth).json()
         self.assertEqual(
             body["memberships"],
-            [{"type": "team", "id": self.team.pk, "name": "Test Team", "role": "member", "project": "Test Project"}],
+            [
+                {
+                    "type": "team",
+                    "id": self.team.pk,
+                    "name": "Test Team",
+                    "role": "member",
+                    "project": "Test Project",
+                    "project_id": self.project.pk,
+                }
+            ],
         )
 
         # Assignments changed after the token was issued: the lookup is live,
