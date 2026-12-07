@@ -41,25 +41,6 @@ def _before_send_span(span, _hint):
     return span
 
 
-def _running_tests() -> bool:
-    """Best-effort detection that this process is running the test suite."""
-    import os
-    import sys
-
-    if os.getenv("TESTING", "").strip().lower() in {"1", "true", "yes", "on"}:
-        return True
-    if os.getenv("DJANGO_TEST", "").strip():
-        return True
-    if "pytest" in sys.modules:
-        return True
-    argv = [str(a) for a in sys.argv]
-    if any(a == "test" or a.endswith("/test") or a.endswith("\\test") for a in argv):
-        return True
-    if any("pytest" in a for a in argv):
-        return True
-    return False
-
-
 def init_sentry(
     *,
     debug: bool,
