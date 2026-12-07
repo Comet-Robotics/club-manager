@@ -41,6 +41,23 @@ def _before_send_span(span, _hint):
     return span
 
 
+def _before_send(event, _hint):
+    """Keep OAuth credentials out of error reports for token and client operations."""
+    request_data = event.get("request") or {}
+    path = urlparse(request_data.get("url") or "").path
+    if not path.startswith(("/oauth/", "/admin/oauth2_provider/application/")):
+        return event
+
+    for field in ("data", "headers", "cookies", "query_string"):
+        request_data.pop(field, None)
+    if request_data.get("url"):
+        request_data["url"] = request_data["url"].split("?", 1)[0]
+    for exception in (event.get("exception") or {}).get("values", []):
+        for frame in (exception.get("stacktrace") or {}).get("frames", []):
+            frame.pop("vars", None)
+    return event
+
+
 def _running_tests() -> bool:
     """Best-effort detection that this process is running the test suite."""
     import os
@@ -124,6 +141,7 @@ def init_sentry(
         # Attaches request headers, client IP, and the signed-in user to events. This is
         # the debugging metadata that makes a production report actionable.
         send_default_pii=True,
+        before_send=_before_send,
         # Both rates are metered, so these are deliberately not the 1.0 the Sentry
         # onboarding wizard suggests -- that value is meant to show data immediately in a
         # demo, not to run in production. Tune per instance via the env vars.

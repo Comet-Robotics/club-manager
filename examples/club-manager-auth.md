@@ -1,0 +1,57 @@
+# Club Manager Auth
+
+An external server-side web application can use a Club Manager account to sign a user in. Club Manager handles the password and consent. The app receives a stable account identifier from the instance the user signed into.
+
+## Register a client
+
+1. Set `FLAG_OAUTH_PROVIDER=true` and `PUBLIC_URL` to the canonical HTTPS origin of your Club Manager instance. Run the normal `manage.py migrate` step. The feature defaults off. The instance must enforce HTTPS at its public ingress.
+2. In Django admin (`/admin/`), a **superuser** opens **Django OAuth Toolkit → Applications → Add**. Enter a user-facing name and the exact callback URI. Use HTTPS. For local development only, `DEBUG=1` allows HTTP callbacks on `127.0.0.1` with the port included.
+3. Generate a secret with `python -c 'import secrets; print(secrets.token_urlsafe(32))'`. Save it in the external application's server-side secret store and enter it in admin. Club Manager hashes it, so it cannot be retrieved later. Save the application and copy its generated client ID.
+
+To rotate the secret, enter a new one on the application and update the external app. The old secret immediately stops working for code exchanges; already-issued access tokens expire after five minutes. To revoke the client and delete its codes and access tokens, delete the application in admin. Ordinary Django staff do not have access to this registration screen.
+
+The client type, consent behavior, and permissions are fixed by Club Manager. This integration supports confidential web clients only.
+
+## Integration contract
+
+All paths below are relative to the configured Club Manager origin (`PUBLIC_URL`, with no trailing slash).
+
+1. **`GET /oauth/authorize/`** — send the browser here with `response_type=code`, `client_id`, the exact `redirect_uri`, `scope=identity`, a random browser-session-bound `state`, and `code_challenge` / `code_challenge_method=S256` per [RFC 7636](https://www.rfc-editor.org/rfc/rfc7636). Store the verifier on your server. Use a fresh verifier and state for each attempt. Club Manager uses its existing login page if there is no session, then asks the user to allow or cancel.
+2. **Callback** — verify `state` and the [RFC 9207](https://www.rfc-editor.org/rfc/rfc9207) `iss` (the configured Club Manager origin) before accepting a `code` or an `error`. Cancellation returns `error=access_denied`. An invalid client or unregistered callback stays on Club Manager. The code is single-use and expires after 60 seconds. Remove callback parameters from the browser URL after processing them.
+3. **`POST /oauth/token/`** — authenticate using HTTP Basic with the client ID and secret (form-encode each before joining with `:` and Base64 encoding). In the `application/x-www-form-urlencoded` body send `grant_type=authorization_code`, `code`, the same `redirect_uri`, and `code_verifier`. The JSON response contains `access_token`, `token_type=Bearer`, `expires_in=300`, and `scope=identity`.
+4. **`GET /oauth/identity/`** — send `Authorization: Bearer <access_token>` from the server. A successful response is `{"sub":"123"}`. Treat `sub` as an opaque, stable string within one Club Manager issuer; use `(iss, sub)` as the local account key if you support more than one instance. Your app manages its own session. The token does not grant access to any other Club Manager resource.
+
+The `identity` scope discloses the account ID only. This is OAuth 2.0 with a Club Manager resource endpoint, with no OIDC ID token, discovery, email, username, roles, or membership claims. There are no refresh tokens or self-service client registration. Keep client secrets, verifiers and access tokens server-side; avoid logging callback queries, authorization headers, and token request bodies.
+
+Club Manager uses [Django OAuth Toolkit](https://django-oauth-toolkit.readthedocs.io/en/latest/) for OAuth protocol handling and persistence. To clean up expired token and grant records, run `manage.py cleartokens` as part of database maintenance.
+
+## Run the local demo
+
+Use an isolated local development database. Follow the [development setup](../README.md#development-environment-setup) to install dependencies and set up PostgreSQL. Set these values in your local `.env`:
+
+```dotenv
+FLAG_OAUTH_PROVIDER=true
+DEBUG=1
+PUBLIC_URL=http://localhost:8000
+SENTRY_ENABLED=0
+```
+
+Use `localhost:8000` for Club Manager and `127.0.0.1:8001` for the demo so the browser treats them as separate sites. In the repo root:
+
+```sh
+pipenv run python manage.py migrate
+pipenv run python manage.py setup_cache_table
+# If your dev setup didn't create an operator, create a synthetic one:
+pipenv run python manage.py createsuperuser --username oauth-operator --email operator@example.test
+pipenv run python manage.py shell -c 'from django.contrib.auth.models import User; from getpass import getpass; User.objects.create_user("oauth-reviewer", password=getpass("Local reviewer password: "))'
+pipenv run python manage.py runserver 127.0.0.1:8000
+```
+
+If `localhost` resolves only to IPv6 on your machine, bind the provider to `[::1]:8000` and keep using `http://localhost:8000` in the browser.
+
+1. As the local superuser, register `External OAuth Demo` using the steps above. Enter exactly `http://127.0.0.1:8001/callback` as the redirect URI.
+2. In a second terminal run `pipenv run python examples/oauth_client.py`. Enter the client ID and secret at the private prompts. This example uses Python's standard library, runs in a separate process, and stores its demo sessions only in memory.
+3. In a separate browser profile or private window, open `http://127.0.0.1:8001/` and select **Continue with Club Manager**. Use the `oauth-reviewer` member account at Club Manager, then pick **Allow access**. The demo page should show **Club Manager account connected** and the synthetic account ID.
+4. Pick **Connect again**, then **Cancel** on the consent page. The demo should show **Connection canceled**. Since you're still signed into Club Manager, the second attempt should go straight to consent.
+
+For screenshots or recording, show the demo landing page, the consent panel, and the final connected or canceled page. Capture the page content only; leave out the URL bar, browser network tools, terminal, credentials, and credential-entry screens.

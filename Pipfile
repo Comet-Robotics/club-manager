@@ -6,6 +6,7 @@ name = "pypi"
 [packages]
 python-dotenv = "~=1.2.2"
 django = "~=5.2.17"
+django-oauth-toolkit = "~=3.4.2"
 py-cord = "~=2.6.0"
 django-extensions = "~=3.2.3"
 django-rename-app = "~=0.1.7"
