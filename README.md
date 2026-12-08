@@ -96,10 +96,6 @@ mise exec -- pipenv install requests # one-off command with project tools: insta
 mise exec -- python --version         # one-off command with project tools: check the Python version
 ```
 
-### Club Manager Auth for external apps
-
-See [the OAuth integration guide](examples/club-manager-auth.md) for client registration, the identity contract, and a runnable demo.
-
 ### Optional tools 
 
 These are some additional tools you may want to install as well, but these are optional. These run on all desktop OSes.
