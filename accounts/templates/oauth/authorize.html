@@ -155,14 +155,12 @@
             <p>{{ application.name }} will receive:</p>
             <ul>
               <li>
-                <span class="disclosure-title">Your Club Manager account number and name</span>
-                <span class="disclosure-description">so the app can recognize your account.</span>
+                <span class="disclosure-title">Your Club Manager account ID</span>
               </li>
               {% for name, description in scope_disclosures %}
                 {% if name != "identity" %}
                   <li>
                     <span class="disclosure-title">{{ description.0 }}</span>
-                    <span class="disclosure-description">{{ description.1 }}</span>
                   </li>
                 {% endif %}
               {% endfor %}

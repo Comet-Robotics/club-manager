@@ -88,7 +88,7 @@ class OAuthTests(OAuthFixtures, TestCase):
         url = self.authorization_url(approval_prompt="auto")
         response = browser.get(url)
         self.assertContains(response, "Connect to Example client?")
-        self.assertContains(response, "Your Club Manager account number and name")
+        self.assertContains(response, "Your Club Manager account ID")
         self.assertEqual(response["Referrer-Policy"], "same-origin")
         self.assertEqual(browser.post(url, {"decision": "allow"}).status_code, 403)
         token = browser.cookies["csrftoken"].value
@@ -353,8 +353,8 @@ class OAuthScopeTests(OAuthFixtures, TestCase):
     def test_consent_lists_each_requested_scope(self):
         response = self.client.get(self.authorization_url(scope="identity officer_status memberships"))
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "Whether you are an officer, project manager, or team lead in Club Manager")
-        self.assertContains(response, "The projects and teams you belong to in Club Manager")
+        self.assertContains(response, "Whether you are an officer, project manager, or team lead")
+        self.assertContains(response, "The projects and teams you belong to")
 
     def test_granted_scopes_are_returned_and_gate_member_data(self):
         code = self.issue_code(scope="identity officer_status memberships")

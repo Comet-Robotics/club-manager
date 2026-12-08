@@ -31,15 +31,15 @@ KNOWN_SCOPES = ("identity", "officer_status", "memberships")
 SCOPE_DISCLOSURES = {
     "identity": (
         "Your Club Manager account ID",
-        "so the application can recognize your account.",
+        "",
     ),
     "officer_status": (
-        "Whether you are an officer, project manager, or team lead in Club Manager",
-        "so the application can adapt to your role.",
+        "Whether you are an officer, project manager, or team lead",
+        "",
     ),
     "memberships": (
-        "The projects and teams you belong to in Club Manager",
-        "so the application can show your current memberships.",
+        "The projects and teams you belong to",
+        "",
     ),
 }
 
