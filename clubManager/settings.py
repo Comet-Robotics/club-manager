@@ -21,6 +21,8 @@ from platformdirs import PlatformDirs
 from typing import TypeVar
 from urllib.parse import urlparse
 
+from django.core.exceptions import ImproperlyConfigured
+
 from clubManager.observability import init_sentry
 from clubManager.utils import parse_bool
 
@@ -140,6 +142,7 @@ INSTALLED_APPS = [
     "naomi",
     "post_office",
     "django_ratelimit",
+    "oauth2_provider",
 ]
 
 if DEBUG:
@@ -505,6 +508,8 @@ FEATURE_FLAGS = resolve_feature_flags(
         # enabled: use the unified staff sign-in by default, with the original available as a fallback
         # disabled: use the original sign-in; the unified sign-in and its search endpoint return 404
         "UNIFIED_EVENT_CHECK_IN": False,
+        # Allow registered external web apps to request a Club Manager account ID.
+        "OAUTH_PROVIDER": False,
     },
     deprecated_flags=[
         # ServerSettings are always auto-created when needed; setup prompts always shown to superusers
@@ -514,3 +519,49 @@ FEATURE_FLAGS = resolve_feature_flags(
         "AUTO_SERVER_SETTINGS_INIT",
     ],
 )
+
+if FEATURE_FLAGS["OAUTH_PROVIDER"]:
+    issuer = urlparse(PUBLIC_URL or "")
+    valid_issuer_scheme = issuer.scheme == "https" or (
+        DEBUG and issuer.scheme == "http" and issuer.hostname in {"localhost", "127.0.0.1"}
+    )
+    if (
+        not valid_issuer_scheme
+        or not issuer.hostname
+        or issuer.username
+        or issuer.path.rstrip("/")
+        or issuer.query
+        or issuer.fragment
+    ):
+        raise ImproperlyConfigured(
+            "Club Manager Auth requires PUBLIC_URL to be an HTTPS origin (or local HTTP in DEBUG)."
+        )
+    # Send the existing session on a top-level GET from an external app.
+    # Sign-in and consent still require a CSRF-protected POST.
+    SESSION_COOKIE_SAMESITE = "Lax"
+    if issuer.scheme == "https":
+        SESSION_COOKIE_SECURE = True
+        CSRF_COOKIE_SECURE = True
+
+OAUTH2_PROVIDER = {
+    "SCOPES": {
+        "identity": "Read your Club Manager account ID",
+        "officer_status": "Read whether you are an officer, project manager, or team lead",
+        "memberships": "Read the projects and teams you belong to",
+    },
+    "DEFAULT_SCOPES": [],
+    "OAUTH2_SERVER_CLASS": "accounts.oauth.IdentityServer",
+    "OAUTH2_VALIDATOR_CLASS": "accounts.oauth.IdentityValidator",
+    "OIDC_ISS_ENDPOINT": PUBLIC_URL.rstrip("/") if PUBLIC_URL else "",
+    "ALLOWED_REDIRECT_URI_SCHEMES": ["https", "http"] if DEBUG else ["https"],
+    "PKCE_REQUIRED": True,
+    "AUTHORIZATION_CODE_EXPIRE_SECONDS": 60,
+    "ACCESS_TOKEN_EXPIRE_SECONDS": 300,
+    "COMPLIANT_BCP_RFC9700_IMPLICIT_GRANT": True,
+    "COMPLIANT_BCP_RFC9700_PASSWORD_GRANT": True,
+    "COMPLIANT_BCP_RFC9700_PKCE_METHOD": True,
+    "COMPLIANT_BCP_RFC9700_ACCESS_TOKEN_TRANSPORT": True,
+    "COMPLIANT_BCP_RFC9700_AUTHZ_RESPONSE_ISS": True,
+    "COMPLIANT_BCP_RFC9700_TOKEN_STORAGE": True,
+    "REFRESH_TOKEN_REUSE_PROTECTION": True,
+}

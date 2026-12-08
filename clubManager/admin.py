@@ -18,7 +18,10 @@ class ClubManagerAdminConfig(AdminConfig):
         super().ready()
 
         from django.contrib import admin
+        from oauth2_provider.models import AccessToken, Application, Grant, IDToken, RefreshToken
         from post_office.models import EmailTemplate
+
+        from accounts.oauth_admin import OAuthApplicationAdmin
 
         # post_office can render mail from templates stored in the database, but we don't use
         # that: transactional mail is rendered from the Django templates in
@@ -28,3 +31,7 @@ class ClubManagerAdminConfig(AdminConfig):
         #
         # Email, Log, and Attachment stay registered - those are the record of what we sent.
         admin.site.unregister(EmailTemplate)
+
+        for model in (Application, AccessToken, Grant, IDToken, RefreshToken):
+            admin.site.unregister(model)
+        admin.site.register(Application, OAuthApplicationAdmin)

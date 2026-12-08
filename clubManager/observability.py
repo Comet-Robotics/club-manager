@@ -8,6 +8,8 @@ needs to be initialized that early to patch framework internals.
 """
 
 import logging
+from contextlib import contextmanager
+from contextvars import ContextVar
 from urllib.parse import urlparse
 
 
@@ -33,12 +35,81 @@ def resolve_tenant(public_url: str | None, *, configured_tenant: str | None = No
 # span by `_before_send_span` instead. Mutable because set_service() corrects `service`
 # after settings.py has already initialized the SDK.
 _SPAN_ATTRIBUTES: dict[str, str] = {}
+_SENSITIVE_REQUEST = ContextVar("sensitive_request", default=False)
+
+
+def _sensitive_url(url: str) -> bool:
+    try:
+        path = urlparse(url).path
+    except ValueError:
+        return False
+    # The login URL can carry the entire OAuth authorization request in `next`.
+    # Treat GET and POST alike, including failed login and its form data.
+    return path.rstrip("/") in {
+        "/accounts/login",
+        "/admin/login",
+        "/oauth",
+        "/admin/oauth2_provider",
+    } or path.startswith(("/oauth/", "/admin/oauth2_provider/"))
+
+
+@contextmanager
+def sensitive_request_scope(path: str, referer: str = ""):
+    token = _SENSITIVE_REQUEST.set(_sensitive_url(path) or _sensitive_url(referer))
+    try:
+        yield
+    finally:
+        _SENSITIVE_REQUEST.reset(token)
+
+
+def _trace_sample_rate(context, default: float) -> float:
+    # Don't collect child spans for these requests either: SQL, HTTP and other
+    # instrumentation can attach identifying values outside the HTTP root span.
+    if _SENSITIVE_REQUEST.get():
+        return 0.0
+    parent_sampled = context.get("parent_sampled")
+    return default if parent_sampled is None else float(parent_sampled)
 
 
 def _before_send_span(span, _hint):
     """Stamp the tenant and service onto every streamed span."""
-    span.setdefault("attributes", {}).update(_SPAN_ATTRIBUTES)
+    attributes = span.setdefault("attributes", {})
+    if _SENSITIVE_REQUEST.get():
+        # The streamed-span hook cannot drop spans. If one was sampled by a
+        # caller anyway, retain only the method/status and a fixed name.
+        span["name"] = "Authentication request"
+        span["attributes"] = attributes = {
+            key: attributes[key] for key in ("http.request.method", "http.response.status_code") if key in attributes
+        }
+    attributes.update(_SPAN_ATTRIBUTES)
     return span
+
+
+def _before_send(event, _hint):
+    """Keep authentication request metadata out of error reports."""
+    request_data = event.get("request") or {}
+    if not (_SENSITIVE_REQUEST.get() or _sensitive_url(request_data.get("url") or "")):
+        return event
+
+    event["request"] = {
+        "url": (request_data.get("url") or "").partition("?")[0].partition("#")[0],
+        "method": request_data.get("method"),
+    }
+    for field in ("breadcrumbs", "extra", "logentry", "message"):
+        event.pop(field, None)
+    for exception in (event.get("exception") or {}).get("values", []):
+        # Error messages can interpolate rejected request values.
+        exception.pop("value", None)
+        for frame in (exception.get("stacktrace") or {}).get("frames", []):
+            frame.pop("vars", None)
+    for frame in (event.get("stacktrace") or {}).get("frames", []):
+        frame.pop("vars", None)
+    return event
+
+
+def _before_send_request_telemetry(item, _hint):
+    """Drop free-form breadcrumbs and logs created during authentication."""
+    return None if _SENSITIVE_REQUEST.get() else item
 
 
 def init_sentry(
@@ -105,10 +176,13 @@ def init_sentry(
         # Attaches request headers, client IP, and the signed-in user to events. This is
         # the debugging metadata that makes a production report actionable.
         send_default_pii=True,
+        before_send=_before_send,
+        before_breadcrumb=_before_send_request_telemetry,
+        before_send_log=_before_send_request_telemetry,
         # Both rates are metered, so these are deliberately not the 1.0 the Sentry
         # onboarding wizard suggests -- that value is meant to show data immediately in a
         # demo, not to run in production. Tune per instance via the env vars.
-        traces_sample_rate=traces_sample_rate,
+        traces_sampler=lambda context: _trace_sample_rate(context, traces_sample_rate),
         # Send spans in batches as they finish, instead of buffering a whole transaction
         # in memory until its root span closes. Lifts the 1000-span-per-transaction cap
         # and gets trace data visible sooner. The one behavioral change: breadcrumbs are

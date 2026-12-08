@@ -1,6 +1,11 @@
+# Don't log query strings or Referer on this virtual host.
+log_format club_manager_path '$remote_addr [$time_local] "$request_method $uri $server_protocol" '
+                             '$status $body_bytes_sent $request_time';
+
 server {
     listen 80;
     server_name portal.cometrobotics.org;
+    access_log /var/log/nginx/access.log club_manager_path;
 
     # Public traffic arrives through Cloudflare Tunnel, so every connection nginx sees
     # comes from cloudflared rather than from the client. For connections from cloudflared
