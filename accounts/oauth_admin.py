@@ -24,9 +24,12 @@ class OAuthApplicationForm(forms.ModelForm):
         required=False,
         widget=forms.PasswordInput,
         label="Client secret",
-        help_text="Generate with `python -c 'import secrets; print(secrets.token_urlsafe(32))'`. "
+        help_text="Click Generate to create one, or paste your own. "
         "Store it with the external app. Leave blank when editing to keep the current secret.",
     )
+
+    class Media:
+        js = ("accounts/js/generate_secret.js",)
 
     class Meta:
         model = Application
