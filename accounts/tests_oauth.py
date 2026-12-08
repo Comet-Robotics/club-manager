@@ -88,7 +88,7 @@ class OAuthTests(OAuthFixtures, TestCase):
         url = self.authorization_url(approval_prompt="auto")
         response = browser.get(url)
         self.assertContains(response, "Connect to Example client?")
-        self.assertContains(response, "Your Club Manager account number and name")
+        self.assertContains(response, "Club Manager account ID")
         self.assertEqual(response["Referrer-Policy"], "same-origin")
         self.assertEqual(browser.post(url, {"decision": "allow"}).status_code, 403)
         token = browser.cookies["csrftoken"].value
