@@ -1,7 +1,7 @@
 {
     "_meta": {
         "hash": {
-            "sha256": "f9558c8a63ab54900173c0c42e5773ffbedcc00d206a09fa12e715ecd5a5b58a"
+            "sha256": "36c23fbb9f319ce876f1b6efe3fc4a55fbe0e0005ff36d271e873c5a5dfba241"
         },
         "pipfile-spec": 6,
         "requires": {},
@@ -1880,12 +1880,12 @@
         },
         "py-cord": {
             "hashes": [
-                "sha256:36064f225f2c7bbddfe542d5ed581f2a5744f618e039093cf7cd2659a58bc79b",
-                "sha256:e3d3b528c5e37b0e0825f5b884cbb9267860976c1e4878e28b55da8fd3af834b"
+                "sha256:8b97a61cceb4ca9000fc3ac1190fa4c45ef6a521d88707953f7eeadc1bd57071",
+                "sha256:b1ebd22416941bbeccb6d26df5cbd65ff6b1d47fcbbc9652efae039e46e8a562"
             ],
             "index": "pypi",
-            "markers": "python_version >= '3.8'",
-            "version": "==2.6.1"
+            "markers": "python_version >= '3.10' and python_version < '3.15'",
+            "version": "==2.8.1"
         },
         "pycparser": {
             "hashes": [
