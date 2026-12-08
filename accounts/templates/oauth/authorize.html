@@ -79,13 +79,13 @@
     margin: 0;
     display: flex;
     flex-direction: column;
-    gap: 0.75rem;
+    gap: 1rem;
   }
 
   .consent-disclosures li {
     display: flex;
-    align-items: flex-start;
-    gap: 0.75rem;
+    flex-direction: column;
+    gap: 0.25rem;
     font-size: 0.875rem;
     color: var(--gray-700);
     line-height: 1.5;
@@ -99,7 +99,107 @@
     margin-top: 0.125rem;
   }
 
-  .consent-disclosures strong {
+  .consent-disclosures .disclosure-title {
+    color: var(--gray-900);
+    font-weight: 600;
+  }
+
+  .consent-disclosures .disclosure-description {
+    color: var(--gray-500);
+    font-size: 0.8125rem;
+  }
+
+  .consent-preview {
+    margin-top: 1.5rem;
+    padding: 1.5rem;
+    background-color: var(--gray-50);
+    border: 1px solid var(--gray-200);
+    border-radius: 0.5rem;
+  }
+
+  .consent-preview h3 {
+    font-size: 0.875rem;
+    font-weight: 600;
+    color: var(--gray-700);
+    margin-bottom: 1rem;
+    text-transform: uppercase;
+    letter-spacing: 0.01em;
+  }
+
+  .consent-card-preview {
+    background-color: var(--white);
+    border-radius: 0.5rem;
+    border: 1px solid var(--gray-200);
+    padding: 1rem;
+    box-shadow: var(--shadow-sm);
+  }
+
+  .consent-card-preview .card-header {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    margin-bottom: 1rem;
+    padding-bottom: 0.75rem;
+    border-bottom: 1px solid var(--gray-100);
+  }
+
+  .consent-card-preview .card-icon {
+    width: 2rem;
+    height: 2rem;
+    border-radius: 0.375rem;
+    background-color: var(--primary);
+    color: var(--white);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+
+  .consent-card-preview .card-icon i {
+    width: 1.25rem;
+    height: 1.25rem;
+    color: var(--white);
+  }
+
+  .consent-card-preview .card-info {
+    flex: 1;
+  }
+
+  .consent-card-preview .card-name {
+    font-size: 1rem;
+    font-weight: 700;
+    color: var(--gray-900);
+    margin-bottom: 0.125rem;
+  }
+
+  .consent-card-preview .card-id {
+    font-size: 0.75rem;
+    color: var(--gray-500);
+    font-family: monospace;
+  }
+
+  .consent-card-preview .card-roles {
+    display: flex;
+    flex-direction: column;
+    gap: 0.375rem;
+  }
+
+  .consent-card-preview .role {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    font-size: 0.8125rem;
+    color: var(--gray-700);
+  }
+
+  .consent-card-preview .role i {
+    width: 1rem;
+    height: 1rem;
+    color: var(--primary);
+    flex-shrink: 0;
+  }
+
+  .consent-card-preview .role strong {
     color: var(--gray-900);
     font-weight: 600;
   }
@@ -185,17 +285,48 @@
             <ul>
               <li>
                 <i data-lucide="id"></i>
-                <strong>Your Club Manager account ID</strong> — so the app can recognize your account.
+                <div class="disclosure-title">Your Club Manager account number and name</div>
+                <div class="disclosure-description">so the app can recognize your account.</div>
               </li>
               {% for name, description in scope_disclosures %}
                 {% if name != "identity" %}
                   <li>
                     <i data-lucide="info"></i>
-                    <strong>{{ description.0 }}</strong> — {{ description.1 }}
+                    <div class="disclosure-title">{{ description.0 }}</div>
+                    <div class="disclosure-description">{{ description.1 }}</div>
                   </li>
                 {% endif %}
               {% endfor %}
             </ul>
+          </div>
+
+          <div class="consent-preview">
+            <h3>What the app will see</h3>
+            <div class="consent-card-preview">
+              <div class="card-header">
+                <div class="card-icon">
+                  <i data-lucide="user"></i>
+                </div>
+                <div class="card-info">
+                  <div class="card-name">Test User</div>
+                  <div class="card-id">Account #0004</div>
+                </div>
+              </div>
+              <div class="card-roles">
+                <div class="role">
+                  <i data-lucide="shield-check"></i>
+                  <strong>Officer</strong>
+                </div>
+                <div class="role">
+                  <i data-lucide="users"></i>
+                  <strong>Project manager</strong> — Synthetic Review Project
+                </div>
+                <div class="role">
+                  <i data-lucide="user-check"></i>
+                  <strong>Team lead</strong> — Synthetic Review Team
+                </div>
+              </div>
+            </div>
           </div>
 
           <p class="consent-hint">You can cancel at any time; denying shares nothing.</p>
